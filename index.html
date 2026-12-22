@@ -1,0 +1,116 @@
+<!doctype html><html lang=en data-opening data-somm-build="64f75340690270c6"><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Sommelier Sommulator"><title>Sommelier Sommulator</title>
+<script>
+// A dropped connection should leave a working retry button, never half a game.
+(()=>{
+ const root=document.documentElement;
+ let failed=false;
+ function unavailable(event){
+  if(event&&event.target!==window&&!event.target?.hasAttribute?.('data-required'))return;
+  failed=true;
+  const status=document.getElementById('openStatus');
+  if(status){
+   status.textContent='The game couldn’t finish loading. Check your connection and try again.';
+   document.getElementById('openRetry').hidden=false
+  }
+ }
+ window.addEventListener('error',unavailable,true);
+ document.addEventListener('DOMContentLoaded',()=>{
+  window.removeEventListener('error',unavailable,true);
+  if(failed||typeof frame!=='function'||typeof realTasting==='undefined'||!document.querySelector('#choices button'))return unavailable();
+  root.removeAttribute('data-opening');
+  document.getElementById('opening').remove()
+ },{once:true})
+})();
+</script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#382333,#16121c 80%);color:#f9edd9;font:15px system-ui,sans-serif;min-height:100vh}main{width:min(1080px,96%,calc((100vh - 202px)*var(--ratio,1.91)));min-width:min(96%,720px);margin:auto;padding:14px 0}header,nav,.flex,footer,.stats{display:flex;align-items:center;gap:10px}header,footer,.spread{justify-content:space-between}h1,h2,h3,p{margin:0}h1,h2{font: bold 32px Georgia;letter-spacing:-1px}h1{color:#ffdd9a}small,.cap,kbd{font: bold 12px monospace;letter-spacing:1px;color:#d7bda8}button,select{font:inherit;color:inherit;background:#382939;border:1px solid #725263;border-radius:7px;padding:10px 14px;cursor:pointer}button:hover,button:focus-visible,select:hover{border-color:#ffc96d;background:#594053}button:disabled{opacity:.6;cursor:default}.gold{background:#ffcb76;color:#321c20;font-weight:bold;border-color:#ffd890}.gold:hover,.gold:focus-visible{background:#ffdc95}.stats{background:#271f2b;border:1px solid #624555;margin:13px 0 9px;border-radius:9px;padding:12px 20px;justify-content:space-between}.stats b{display:block;margin-top:3px;font-size:17px}.stats .cap{font-size:11px}.mint{color:#99e7bd}.yellow{color:#ffd078}#room{position:relative;border:3px solid #795141;border-radius:9px;overflow:hidden;box-shadow:0 8px 25px #10091299;cursor:crosshair}canvas{display:block;width:100%;image-rendering:pixelated}#markers{position:absolute;inset:0;pointer-events:none}.call{position:absolute;pointer-events:auto;transform:translate(-50%,-100%);background:#ffda83;color:#3e2027;border:2px solid #462537;box-shadow:0 3px #391a29;padding:4px 8px;font:bold 14px monospace;white-space:nowrap}.call:after{content:'';position:absolute;bottom:-8px;left:43%;border:5px solid transparent;border-top:6px solid #462537;border-bottom:0}.call:hover{background:#fff1bb}.call i{display:block;height:3px;background:#8c4429;margin-top:3px}.urgent{background:#ff9477}footer{margin-top:12px;color:#dbc8c1;font-size:13px;flex-wrap:wrap}kbd{border:1px solid #705363;padding:3px 6px;border-radius:4px}dialog{color:inherit;width:min(650px,95vw);max-height:90dvh;background:#271e2a;border:1px solid #986b58;border-radius:14px;padding:23px;box-shadow:0 24px 70px #050308aa}dialog::backdrop{background:#0f0914aa}dialog h2{margin:8px 0 14px;color:#ffdb96}dialog p{line-height:1.55;margin:10px 0 16px;color:#eeded6}dialog .flex{flex-wrap:wrap}hr{border:0;border-top:1px solid #58414d;margin:17px 0}.quote{font:23px/1.4 Georgia;margin:17px 0}.opts{display:grid;grid-template-columns:1fr 1fr;gap:9px}.opts button{text-align:left;display:flex;align-items:center;gap:10px}.opts b{color:#ffc574;font: bold 15px monospace}.ok,.ok:disabled{background:#23483d;border-color:#82d1a0;opacity:1}.bad,.bad:disabled{background:#642e3e;border-color:#ff917c;opacity:1}label{cursor:pointer;display:flex;align-items:center;gap:7px;padding:7px 0}input{accent-color:#ffbf62;width:17px;height:17px;flex-shrink:0}details{border-top:1px solid #56404c;padding:11px 0}summary{cursor:pointer;color:#ffda97;font-weight:bold}#notice{position:absolute;bottom:3%;left:50%;transform:translateX(-50%);padding:8px 14px;border:1px solid #826045;background:#201525e8;border-radius:6px;text-align:center;pointer-events:none;width:max-content;max-width:95%;font-size:14px}#notice:empty{display:none}.bar{height:6px;background:#513745;border-radius:5px;overflow:hidden;margin:8px 0}.bar i{display:block;background:#ffc974;height:100%}#brand{width:30px}.footbtn{padding:6px 10px;font-size:13px}.dim{color:#baa8b2;font-size:13px}
+@media(max-width:720px){main{padding-top:9px}h1{font-size:21px}#brand{width:19px}nav{gap:5px}button,select{padding:8px;font-size:13px}.stats{padding:8px;gap:5px}.stats b{font-size:12px}.stats .cap{font-size:8px;letter-spacing:0}.call{font-size:11px;padding:2px 4px}#notice{font-size:11px;padding:4px 8px}.opts{grid-template-columns:1fr}.quote{font-size:19px}dialog{padding:16px}footer{font-size:12px}.desk{display:none}}
+
+.dishes{margin:15px 0;padding:8px 20px;border:1px solid #987153;background:#f8e6c3;color:#45252a;border-radius:6px;text-align:center;font:18px/1.45 Georgia}
+.dishes section{padding:10px 0}.dishes section+section{border-top:1px solid #d4b98e}.dishes small{display:block;color:#823a3a;letter-spacing:2px;margin-bottom:5px}
+#live{display:flex;gap:6px;align-items:center;flex-wrap:wrap;font:bold 13px monospace;color:#9ce4be;margin:12px 0}
+#live span{padding:6px;background:#163c35;border-radius:5px}
+#live span.rush,#live strong{color:#ffbc9c;background:#602d36}
+.order{color:#ffd893;font-weight:600}
+@media(max-width:540px){header{flex-wrap:wrap}nav{width:100%}nav button{flex:auto}.dishes{font-size:16px}}
+.opts button .dim{display:block;margin-top:4px;color:#dac4bc}.offer{padding:13px;background:#392c36;border-left:3px solid #e8b65b;margin:12px 0}.offer p{margin:4px 0}#room .call{font-size:clamp(10px,1.3vw,14px)}@media(max-width:650px){#room .call{font-size:10px;padding:2px 3px}}
+#box .shelf{margin:10px 0;display:grid;gap:4px;grid-template-columns:repeat(auto-fit,minmax(215px,1fr))}#box .shelf label{border:1px solid #5f4751;border-radius:7px;padding:8px;font:16px Georgia;line-height:1.35}#box .shelf label:has(input:checked){background:#41313b;border-color:#a37a51}#box .shelf .dim{font:12px system-ui;color:#d3bfc5}
+#box .shelf input{width:15px;height:15px}#box .topics{display:flex;gap:6px;margin:8px 0}#box .topics span{border-radius:5px;padding:8px;flex:1;background:#392b39;color:#ffdd9a;font-size:13px;text-align:center}#box .topics b{display:block;font:22px Georgia}#box a{color:#ffd893}#box select{max-width:175px}
+.venues{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:14px 0}.venues button{padding:0 0 12px;overflow:hidden;font-size:13px}.venues img{width:100%;height:clamp(69px,15vh,130px);object-fit:cover;object-position:top;image-rendering:pixelated;display:block;margin-bottom:9px}.venues strong{display:block;font: bold clamp(15px,3vw,20px) Georgia;margin:3px 0}.venues small{color:#ffcc78}
+@media(max-width:780px){header{flex-wrap:wrap}nav{width:100%;gap:3px}nav button{flex:auto;padding:9px 3px;font-size:clamp(11px,3vw,15px)}}
+
+nav button[aria-pressed=true]{background:#ffcb76;color:#321c20;border-color:#ffd890;font-weight:bold}
+#box h2[tabindex]{outline:none}
+@media (hover:none),(pointer:coarse){
+nav button[aria-pressed=false],#box .opts button:not(:disabled){background:#382939;border-color:#725263;color:#f9edd9;box-shadow:none;-webkit-tap-highlight-color:transparent}
+#box .opts button:not(:disabled):focus:not(:focus-visible){outline:none}
+}
+[data-opening] #lobby{visibility:hidden}
+#opening{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:24px;background:radial-gradient(ellipse at center,#342037,#101326 76%);color:#ffdc99}
+#opening strong{font:700 clamp(22px,6vw,32px) Georgia,serif}
+#openStatus{max-width:330px;font:16px/1.45 system-ui;color:#f9ebd1}
+#openRetry{min-height:48px;min-width:160px;font-size:17px}
+</style>
+<meta name="theme-color" content="#101326">
+<link rel="manifest" href="sommulator.webmanifest?v=520c93cc3f356a96">
+<link rel="stylesheet" href="interface-pack.css?v=28b77da9591dfddf" data-required>
+<script defer src="upright.js?v=94d8788579c4559e" data-required></script>
+<script defer src="questions-pack.js?v=91f4e3b2d819aa84" data-required></script>
+<script defer src="service-pack.js?v=13fcc6c626cb6645" data-required></script>
+<script defer src="floor-pack.js?v=84b684c44186cf8a" data-required></script>
+<script defer src="profile-pack.js?v=cf42ac366433f9fa" data-required></script>
+<script defer src="study-pack.js?v=abd6f8f4d8a4697f" data-required></script>
+<script defer src="launch.js?v=0b2bab5ce0f5805c" data-required></script>
+<body class="atTitle">
+<dialog id="upright" aria-labelledby="turnTitle" aria-describedby="turnHint" closedby="none">
+ <svg aria-hidden="true" viewBox="0 0 46 38" shape-rendering="crispEdges">
+  <path fill="#ad7857" d="M15 2h16v2h2v30h-2v2H15v-2h-2V4h2z"/>
+  <path fill="#ffdc95" d="M15 2h16v2h2v28h-2v2H15v-2h-2V4h2z"/>
+  <path fill="#211932" d="M15 4h16v28H15z"/>
+  <path fill="#76404f" d="M16 6h14v22H16z"/>
+  <path fill="#ffe8ba" d="M18 10h10v7h-2v2h-2v5h3v2h-8v-2h3v-5h-2v-2h-2zM21 29h4v2h-4z"/>
+  <path fill="#ac2146" d="M19 13h8v3h-2v2h-4v-2h-2z"/>
+  <path fill="#ffda92" d="M0 18h2v-5h2v-3h3V7h2v3h2v5H6v-2H5v4H3v4H0zM37 7h2v3h3v3h2v5h2v3h-3v-4h-2v-4h-1v2h-5v-5h2z"/>
+ </svg>
+ <h2 id="turnTitle">Turn your phone upright</h2>
+ <p id="turnHint">The game will resume in portrait.</p>
+</dialog>
+<div id="opening">
+ <svg aria-hidden="true" width="36" height="52" viewBox="0 0 15 22" shape-rendering="crispEdges"><path fill="#fada9b" d="M1 0h13v9h-2v2h-3v7h4v-1h2v5H0v-5h2v1h4v-7H3V9H1z"/><path fill="#3c2332" d="M3 2h9v6H3z"/><path fill="#d2475b" d="M3 5h9v4H3z"/><path fill="#ffad86" d="M4 5h1v3H4z"/></svg>
+ <strong>Sommelier Sommulator</strong>
+ <div id="openStatus" role="status">Opening the restaurant…</div>
+ <button id="openRetry" hidden class="gold" onclick="location.reload()">Try again</button>
+ <noscript>This game needs JavaScript to run.</noscript>
+</div>
+<section id="lobby" aria-label="Main menu">
+ <div id="panorama" aria-hidden="true"><canvas id="lights"></canvas></div>
+ <div class="marquee">
+  <div class="stars" aria-hidden="true"><canvas id="crest"></canvas></div>
+  <h1 aria-label="Sommelier Sommulator">
+   <canvas id="lineOne" aria-hidden="true"></canvas>
+   <canvas id="lineTwo" aria-hidden="true"></canvas>
+  </h1>
+
+  <div id="choices"></div>
+  <div class="titleTools" role="group" aria-label="More options">
+   <button id="profileButton" onclick="careerPanel()">Profile</button>
+   <button id="instructions" onclick="instructions()">Help</button>
+   <button id="settingsButton" onclick="preferences()">Settings</button>
+  </div>
+  <div id="titleNote" role="status"></div>
+  <small class="menuVersion"><span id="gameVersion">v129</span><span id="releaseStatus"></span></small>
+ </div>
+</section>
+<main hidden><header><div class=flex><svg id=brand viewBox="0 0 15 22" shape-rendering="crispEdges"><path fill="#fada9b" d="M1 0h13v9h-2v2h-2v2H8v6h4v2H3v-2h3v-6H4v-2H2V9H1z"/><path fill="#3c2332" d="M3 2h9v6H3z"/><path fill="#d2475b" d="M3 5h9v4h-2v2H5V9H3z"/><path fill="#ffad86" d="M4 5h2v3H4z"/></svg><h1>Sommelier Sommulator</h1></div><nav aria-label="Service controls"><button id="foodNav" onclick="dinner()" aria-label="Menus, dinner and house list"><svg class="floorIcon" aria-hidden="true" viewBox="0 0 20 20" shape-rendering="crispEdges"><path fill="currentColor" d="M1 15h18v2H1zM2 13V9h2V7h2V5h3V3h2v2h3v2h2v2h2v4z"/><path fill="#995b43" d="M5 11V9h2V7h2v2H7v2z"/></svg><span>Menus</span></button><button onclick="pause()" aria-label="Pause game"><svg class="floorIcon" aria-hidden="true" viewBox="0 0 20 20" shape-rendering="crispEdges"><path fill="currentColor" d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg><span>Pause</span></button></nav></header>
+<div role=status id=saveWarning></div><div class=stats><div><span class=cap id=night></span><b id=venue></b></div><div><span class=cap>Reputation</span><b class=yellow id=rep></b></div><div><span class=cap>Satisfaction</span><b class=mint id=sat></b></div><div><span class=cap>Requests</span><b id=count></b></div></div>
+<div id=frameSpace><div id=room><canvas width=480 height=250 id=art></canvas><div id=markers></div><div id=notice></div><div id="hostGreeting" role="status" aria-live="polite" hidden></div></div></div>
+<aside id="service" aria-label="Dinner service">
+<button id="serveNext" onclick="serveFirst()" disabled><span id="serveLabel">Serve next</span><small id="serveStatus">No calls</small></button><div class="station"><span id="callTitle">Dinner service</span><span id="seated"></span></div>
+<div id="queue" aria-label="Waiting tables"></div>
+<div id="pace"><span id="hint"></span></div>
+<div id="progress"><div id="steps"></div><div id="mix"></div></div>
+<div id="kitchen"></div>
+<button id="serviceHome" class="footbtn" onclick="home()" aria-label="Main menu, pause shift"><svg class="floorIcon" aria-hidden="true" viewBox="0 0 20 20" shape-rendering="crispEdges"><path fill="currentColor" d="M1 9h2V7h2V5h2V3h2V1h2v2h2v2h2V3h2v4h1v2h1v2h-3v7h-4v-6H8v6H4v-7H1z"/><path fill="#995b43" d="M9 6h2v3H9z"/></svg><span>Main menu</span></button>
+</aside></main>
+<dialog id=box></dialog>
+</body></html>

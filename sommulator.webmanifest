@@ -1,0 +1,10 @@
+{
+ "name": "Sommelier Sommulator",
+ "short_name": "Sommulator",
+ "start_url": "./",
+ "scope": "./",
+ "display": "standalone",
+ "orientation": "portrait",
+ "background_color": "#101326",
+ "theme_color": "#101326"
+}
