@@ -12,6 +12,67 @@ body.studioActive {background:#000}
 #studio strong span {color:#78b9fa; font-weight:600; }
 #studio small { display:block; margin-top:4px; margin-left:4px; color:#b6c3d2; font:500 9px/13px -apple-system,BlinkMacSystemFont,"Helvetica Neue",sans-serif; letter-spacing:4px; text-transform:uppercase; }
 #studio.out {opacity:0}
+@media(prefers-reduced-motion:reduce){#studio{transition:none}}
+#box[data-page="real"] :is(input,textarea,select) {font-size:max(16px,1em)}
+body.studioActive #opening {background:black}
+@media(pointer:coarse){#box input:not([type=range]):not([type=checkbox]), #box textarea, #box select {font-size:16px}}
+
+.bankNotes { margin: 5px 0; padding: 6px 9px; font-size:14px; line-height:1.35; border:1px solid #b88c54; border-radius:8px }
+.bankNotes summary { padding:7px 0; color:#ffdc98; cursor:pointer }
+.bankNotes p { margin:5px 0; font-size:inherit }
+#box[data-page="bankPractice"] .geoPrompt { white-space:normal; height:auto; font:inherit; padding:10px 0 }
+#box[data-page="bankPractice"] .lessonChoice { width:100%; min-height:44px; margin:4px auto; text-align:left; display:flex; gap:10px; align-items:center }
+#box .stationChoices button { white-space:normal; height:auto; min-height:44px }
+
+/* The question, clock and answer area stay fixed when feedback replaces the choices. */
+#box[data-kind=q]{
+ --mid:clamp(58px,8svh,70px);
+ grid-template-rows:var(--scene) auto var(--mid) minmax(0,1fr) var(--foot);
+}
+#box[data-kind=q] .serviceRail{
+ grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:5px;
+ padding:0 var(--gutter);min-height:0;border-bottom:1px solid #685068
+}
+#box[data-kind=q] .serviceRail .questionBack{
+ grid-column:1;grid-row:1;justify-self:start;margin:0;min-height:44px;min-width:68px;
+ justify-content:center;background:#302437;border:1px solid #836149;border-radius:8px;
+ color:#ffdc9b;font:600 16px system-ui
+}
+#box[data-kind=q] .myTable{grid-column:2;grid-row:1;position:relative;display:grid;justify-items:center;align-content:center}
+#box[data-kind=q] .myTable h2{font-size:14px;line-height:17px;gap:4px;pointer-events:none}
+#box[data-kind=q] .myTable svg{height:14px;width:10px}
+#box[data-kind=q] .myTable .holdClock{min-height:0;margin-top:3px}
+#box[data-kind=q] .myTable .holdClock:after{content:"";position:absolute;inset:0}
+#box[data-kind=q] .myTable #live{font-size:20px;line-height:24px;min-width:98px;padding:3px 7px}
+#box[data-kind=q] #waiting{grid-column:3;grid-row:1;align-self:center;font:600 13px/1.25 system-ui;letter-spacing:0}
+#box[data-kind=q] #queueTime{font:700 16px/1.4 ui-monospace,monospace;white-space:nowrap}
+.leftHand #box[data-kind=q] .serviceRail .questionBack{grid-column:3;justify-self:end}
+.leftHand #box[data-kind=q] #waiting{grid-column:1}
+#box[data-kind=q] .actionBar{grid-template-columns:minmax(0,1fr);padding-inline:var(--gutter)}
+#box[data-kind=q] .actionBar .topic{padding:0;pointer-events:none}
+#box[data-kind=q] .actionBar #afterAnswer.hasNext{grid-template-columns:1fr .92fr 1.46fr}
+#box[data-kind=q] #afterAnswer #returnFloor{order:-1}
+.leftHand #box[data-kind=q] .actionBar #afterAnswer.hasNext{grid-template-columns:1.46fr .92fr 1fr}
+.leftHand #box[data-kind=q] #afterAnswer #returnFloor{order:2}
+#box[data-kind=q] #replies{padding-top:clamp(6px,1.4svh,13px)}
+#box[data-kind=q] #replies .answers{padding-bottom:2px}
+#box[data-kind=q] #replies .answers button{min-height:44px;touch-action:manipulation}
+#box[data-kind=q] .speech:has(.meal){padding-block:9px}
+#box[data-kind=q] .speech .meal{margin-top:6px;padding-top:5px}
+@media(max-height:680px),(max-width:350px){
+ #box[data-kind=q] .myTable #live{font-size:18px;min-width:84px;line-height:21px}
+ #box[data-kind=q] #queueTime{font-size:14px}
+ #box[data-kind=q] #waiting{font-size:12px}
+ #box[data-kind=q] .actionBar{padding:2px 6px}
+ #box[data-kind=q] #replies{padding-block:5px}
+ #box[data-kind=q] .speech .meal{font-size:13px;margin-top:4px;padding-top:4px}
+}
+
+@media(min-height:760px) and (orientation:portrait){
+ #box[data-kind=q]{--mid:74px;--foot:64px}
+ #box[data-kind=q] .speech{min-height:min(17.5svh,148px)}
+ #box[data-kind=q] #replies{padding-top:16px}
+}
 /* The controls stay in the scrollable answer area, outside the game's action bar. */
 #box .qf, #box #qf-history {
   --qf-gold:#ffdc9d;--qf-copy:#fff3df;--qf-hint:#d8c8d4;--qf-rule:#795669;
@@ -105,5 +166,3 @@ body.largeText #box :is(.qf-label small,#sommSharing p){font-size:17px}
 @media (max-height:670px){.setupInner img {width:54px;height:54px}.setupLabel {margin:2px auto 8px}.shareChoices {margin:12px 0 6px}}
 @media (max-width:344px){.shareChoices {grid-template-columns:1fr}}
 
-
-#box[data-kind=q][open]:has(.qf-note:focus){grid-template-rows:var(--rail) 0 0 minmax(0,1fr) var(--foot)}

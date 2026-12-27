@@ -153,19 +153,33 @@ function drawStudyRoom(canvas){
 /* academy.js */
 // A separate notebook for this browser. No shift state, restaurant deck or
 // career journal is written by the Academy, even when opened between tables.
+// Keep a single review history per ID even when a decision has several homes.
+const areaTags=r=>r.places?.length?r.places:[questionArea(r)].filter(Boolean);
+const subjectByUnit=new Map(studyBank.map(r=>[r.series,r.series[0]==='1'?r.name:r.name.length>36?r.studyArea:r.name]));
+const subjectTags=r=>[subjectByUnit.get(r.series),...(r.alsoStudy||[]).map(k=>subjectByUnit.get(k))].filter(Boolean);
+function addStudyCandidates(cards,list,limit,row){
+ if(cards.length>=limit)return;
+ const seen=new Set(cards.map(x=>row(x).code)),deferred=[];
+ for(const candidate of list){
+  const item=row(candidate);
+  if(seen.has(item.code))continue;
+  seen.add(item.code);
+  if(cards.some(x=>row(x).objective===item.objective||relatedTo(row(x),item)||similarChoices(row(x),item)))deferred.push(candidate);
+  else cards.push(candidate);
+  if(cards.length>=limit)return
+ }
+ for(const x of deferred){
+  if(cards.length>=limit)return;
+  if(!cards.some(y=>relatedTo(row(y),row(x))||similarChoices(row(y),row(x))))cards.push(x)
+ }
+}
 const academy=(()=>{
  const key='sommAcademyV1';
- const subjects={
-  'Wine basics':['Wine basics','Reading a label'],
-  'Grapes & geography':['Grapes and countries','Wine regions'],
-  'Vineyard & cellar':['In the vineyard','In the cellar','Vineyard sites'],
-  'Tasting':['Tasting','Wine faults'],
-  'Wine service':['Wine service','Table service','Hospitality','Bottle sizes','Bottle service','Guest recovery'],
-  'Choosing a bottle':['Choosing a bottle'],
-  'Food pairing':['Food pairing'],
-  'Sparkling & sweet wines':['Sparkling & dessert wines','Sparkling wine','Sweet and fortified','Sweet and fortified wines','Champagne'],
-  'Beer & cider':['Beer & cider'],'Sake':['Sake'],'Spirits & liqueurs':['Spirits','Liqueurs & aperitifs'],'Cocktails':['Cocktails']
- };
+ const subjects={};
+ for(const r of studyBank){
+  const name=r.series[0]==='1'?r.name:r.name.length>36?r.studyArea:r.name;
+  (subjects[name]??=[]).push(r.name)
+ }
  const topics=new Map(Object.entries(subjects).flatMap(([k,v])=>v.map(n=>[n,k])));
  const topic=n=>topics.get(n)||'Regional wines';
  const areas=new WeakMap();
@@ -173,23 +187,10 @@ const academy=(()=>{
   if(!areas.has(r))areas.set(r,r.drink||r.dish?'':questionArea(r)||'');
   return areas.get(r)
  }
- const rows=new Map(byCode);
- // Service scenarios are for revisiting actual misses, never for drawing
- // a new question in a general quiz or flashcard deck.
- for(const bank of [wineFaults,bottleService,guestRecovery]){
-  for(const [code,row] of bank.cases)rows.set(code,row)
- }
- // Pairing dinners supply retries, without adding their menu to ordinary quizzes.
- for(const [code,row] of inspectionService)rows.set(code,row);
- for(const [code,row] of regionalNight.rows)rows.set(code,row.dish?{...row,q:row.dish.split(' · ')[1]+' · '+row.q}:row);
- for(const [code,row] of pairingNight.rows)rows.set(code,{...row,q:row.dish.split(' · ')[1]+' · '+row.q});
- // A limited Free Play list may have substituted a style for a bottle.
- for(const row of byCode.values())if(row.dish)rows.set('style:'+row.code,stylePair(row));
- // A VIP chooses a bottle and a service action together. The Academy
- // revisits that bottle pairing without adding Career events to quizzes.
- const codeOf=r=>r.dish&&!r.occasion&&r.a!==rows.get(r.code)?.a?'style:'+r.code:r.code;
+ const rows=new Map(studyBank.map(r=>[r.code,r]));
+ const codeOf=r=>keyFor(r.code);
  const sources=['Career','Free Play','Academy'];
- const blank=()=>({version:1,items:{},history:[],recent:[],answered:0,correct:0,cleared:0,quizzes:0,seq:0,round:null});
+ const blank=()=>({version:1,bankEdition:phoneBank.version,items:{},history:[],recent:[],answered:0,correct:0,cleared:0,quizzes:0,seq:0,round:null});
  let data,raw,warning='',blocked=false;
  let savedItems,planner,openCodes,artwork,lastTap;
  function changed(){savedItems=planner=openCodes=null}
@@ -227,10 +228,16 @@ const academy=(()=>{
   if(raw!==null){
    try{
     const o=JSON.parse(raw);
+    if(o.round?.cards?.some(c=>!rows.has(c.code))||o.bankEdition!==phoneBank.version)o.round=null;
+    o.bankEdition=phoneBank.version;
     if(o.version!==1||!o.items||Array.isArray(o.items)||typeof o.items!=='object'||!Array.isArray(o.history)||!Array.isArray(o.recent))throw Error();
     const valid=n=>Number.isSafeInteger(n)&&n>=0;
     if(![o.answered,o.correct,o.cleared,o.quizzes,o.seq].every(valid)||o.correct>o.answered||
       !o.recent.every(n=>n===0||n===1)||o.round!=null&&!validRound(o.round))throw Error();
+    for(const id of Object.keys(o.items)){
+     const target=keyFor(id);
+     if(id!==target&&rows.has(target)&&!o.items[target])o.items[target]=o.items[id]
+    }
     for(const [k,v] of Object.entries(o.items)){
      if(!rows.has(k)){delete o.items[k];continue}
      if(!valid(v?.n)||!valid(v.right)||v.right>v.n||v.open&&(!valid(v.order)||!valid(v.source)||!sources[v.source]))throw Error()
@@ -286,7 +293,7 @@ const academy=(()=>{
  }
  const pending=(row,waiting=tableQuestions())=>waiting.has(row.code)||waiting.has(row.q);
  const heldCheck=r=>!!(r.inspectionCheck||bottleCalls.type(r))&&!starredService(state());
- const eligible=(r,waiting)=>!heldCheck(r)&&studyLevelAllowed(r,state().l)&&!pending(r,waiting);
+ const eligible=(r,waiting)=>!!r&&!heldCheck(r)&&!pending(r,waiting);
  const outstanding=()=>openCodes??=Object.keys(data.items).filter(k=>data.items[k].open).sort((a,b)=>data.items[b].order-data.items[a].order);
  const ready=(waiting=tableQuestions())=>outstanding().filter(k=>eligible(rows.get(k),waiting));
  function retryCodes(){
@@ -306,9 +313,9 @@ const academy=(()=>{
    v.right+=yes;v.total+=n
   }
   for(const [n,v] of Object.entries(b.topics))add('topic',topic(n),v.right,v.total);
-  for(const [n,v] of Object.entries(b.areas))if(studyAreas.includes(n))add('area',n,v.right,v.total);
+  for(const [n,v] of Object.entries(b.areas))if(practiceAreas.includes(n))add('area',n,v.right,v.total);
   for(const [k,v] of Object.entries(data.items)){
-   const r=rows.get(k);
+   const r=rows.get(k);if(!r)continue;
    add('topic',topic(r.name),v.right,v.n);add('area',area(r),v.right,v.n)
   }
   // Small samples stay visible, but do not outweigh established gaps.
@@ -320,8 +327,8 @@ const academy=(()=>{
   return [...stats.area,...stats.topic].filter(v=>v.right<v.total&&canUse(v))
     .sort((x,y)=>Number(y.total>=3)-Number(x.total>=3)||x.right/x.total-y.right/y.total||y.total-x.total)[0]
  }
- const belongs=(r,group,k)=>(group==='area'?area(r):topic(r.name))===k;
- const defaultPlan=()=>({mode:'auto',tier:-1,size:5,topic:'Wine basics',area:'Bordeaux'});
+ const belongs=(r,group,k)=>group==='area'?areaTags(r).includes(k):topic(r.name)===k||subjectTags(r).includes(k);
+ const defaultPlan=()=>({mode:'auto',tier:-1,size:5,topic:'Wine styles',area:'Bordeaux'});
  let plan,back,page=0,group='topic',lastSummary;
  const names={auto:'Personalized',miss:'Missed only',topic:'By subject',area:'By region',mix:'Mixed review'};
  const matching=(k,mode)=>mode!=='topic'&&mode!=='area'||belongs(rows.get(k),mode,plan[mode]);
@@ -332,10 +339,10 @@ const academy=(()=>{
   const signature=JSON.stringify([state().l,starredService(state()),...waiting]);
   if(planner?.signature===signature)return planner;
   const set={signature,topic:new Set(),area:new Set(),codes:[],misses:ready(waiting)};
-  for(const k of byCode.keys()){
+  for(const k of rows.keys()){
    const r=rows.get(k);
    if(!eligible(r,waiting))continue;
-   set.codes.push(k);set.topic.add(topic(r.name));set.area.add(area(r))
+   set.codes.push(k);set.topic.add(topic(r.name));for(const n of subjectTags(r))set.topic.add(n);for(const n of areaTags(r))set.area.add(n)
   }
   return planner=set
  }
@@ -351,14 +358,8 @@ const academy=(()=>{
   const a=available(),options=choices(mode);
   const misses=a.misses.filter(k=>pass(k)&&matching(k,mode));
   const pool=tier===-1?options:options.filter(pass);
-  const seen=new Set(),cards=[];
-  function take(list,limit=size){
-   for(const k of list){
-    if(cards.length>=limit)break;
-    const text=rows.get(k).q;
-    if(!seen.has(text)){cards.push(k);seen.add(text)}
-   }
-  }
+  const cards=[];
+  const take=(list,limit=size)=>addStudyCandidates(cards,list,limit,k=>rows.get(k));
   const stats=mode==='auto'?(a.stats??=evidence()):null;
   const w=stats&&weak(stats,v=>tier===-1?a[v.group].has(v.key):pool.some(k=>belongs(rows.get(k),v.group,v.key)));
   if(mode==='miss')take(misses);
@@ -372,7 +373,7 @@ const academy=(()=>{
    const level=Math.max(state().l,data.answered>=10&&data.correct/data.answered>=.8?2:data.answered>=5?1:0);
    const general=pool.filter(k=>!rows.get(k).drink&&rows.get(k).tier<=level);
    if(!stats.topic.length&&tier===-1){
-    for(const n of ['Wine basics','Grapes & geography','Vineyard & cellar','Wine service','Food pairing'])
+    for(const n of ['Wine styles','Structure','Fruit aromas','Other aromas','How to taste'])
      take(general.filter(k=>topic(rows.get(k).name)===n),Math.min(size,cards.length+1))
    }
    take(general);take(pool)
@@ -547,7 +548,7 @@ const academy=(()=>{
   const a=available();
   let field='';
   if(mode==='topic'||mode==='area'){
-   const fields=mode==='topic'?[...Object.keys(subjects),'Regional wines']:studyAreas;
+   const fields=mode==='topic'?Object.keys(subjects).sort():practiceAreas;
    const locked=fields.filter(f=>!a[mode].has(f));
    field=select(mode==='topic'?'Subject':'Region',mode,fields.map(f=>[f,f+(locked.includes(f)?' · unavailable':'')]),locked)
   }
@@ -680,13 +681,12 @@ const academy=(()=>{
   const c=r.cards[r.index],o=rows.get(c.code);
   const body=noteBar()+'<div class="lessonQuiz academyQuiz"><div class="quizMeter"><span>'+bands[o.tier]+(o.certified?' · Certified':'')+'</span><span id="quizScore">'+runningScore(r)+'</span></div>'+
    '<div class="repTrack"><i style="width:'+rate(r.index+1,r.cards.length)+'"></i></div>'+
-   '<div class="quizPrompt">'+esc(o.q)+'</div><div class="lessonOptions" id="quizOptions">'+
+   '<div class="quizPrompt">'+esc(o.q)+'</div>'+listNotes(o)+'<div class="lessonOptions" id="quizOptions">'+
    c.order.map((j,i)=>btn('<b>'+'ABCD'[i]+'</b><span>'+esc(o.options[j])+'</span>','grade('+i+')','lessonChoice')).join('')+
    '</div><div class="explainStudy" id="lessonFeedback" role="status" aria-live="polite"></div></div>';
   display('Question '+(r.index+1)+' of '+r.cards.length,body,
-   answerPad('academy.grade')+'<button id="lessonToggle" hidden aria-controls="quizOptions lessonFeedback" aria-expanded="false" onclick="academy.review()">Choices</button><button class="primary" id="lessonNext" disabled onclick="academy.advance()">'+(r.index===r.cards.length-1?'See results':'Next question')+'</button>',
+   '<button id="lessonToggle" hidden aria-controls="quizOptions lessonFeedback" aria-expanded="false" onclick="academy.review()">Choices</button><button class="primary" id="lessonNext" hidden disabled onclick="academy.advance()">'+(r.index===r.cards.length-1?'See results':'Next question')+'</button>',
    ()=>show(0),'Pause','lesson');
-  box.querySelectorAll('.answerPad button').forEach((b,i)=>b.setAttribute('aria-label','Answer '+'ABCD'[i]+' · '+o.options[c.order[i]]));
   if(c.pick!=null)reveal();else Studio.start(c)
  }
  function review(){
@@ -725,7 +725,7 @@ const academy=(()=>{
  }
  function validSettings(p){
   return p&&typeof p.mode==='string'&&Object.hasOwn(names,p.mode)&&[5,10,20].includes(p.size)&&
-   [-1,0,1,2].includes(p.tier)&&studyAreas.includes(p.area)&&
+   [-1,0,1,2].includes(p.tier)&&practiceAreas.includes(p.area)&&
    (p.topic==='Regional wines'||typeof p.topic==='string'&&Object.hasOwn(subjects,p.topic))
  }
  function results(){
@@ -766,14 +766,14 @@ const academy=(()=>{
   }
  }
  function areaLink(r){
-  if(!data)return '';
+  loadBook();
   if(data.round)return '<p class="atlasSmall">Finish or end the paused Academy quiz to start another practice set.</p>';
-  if(!available().area.has(r.name))return '<p class="atlasSmall">No practice questions available here at your current rank.</p>';
-  return menuItem('Practice '+esc(r.name)+' in Academy','academy.atRegion('+studyAreas.indexOf(r.name)+')','study')
+  if(!available().area.has(r.name))return '<p class="atlasSmall">No questions available for this place right now.</p>';
+  return menuItem('Practice '+esc(r.name)+' in Academy','academy.atRegion('+practiceAreas.indexOf(r.name)+')','study')
  }
  function atRegion(i){
   const leave=atlas.returnMap();atlasMap.release();
-  configure({...defaultPlan(),mode:'area',area:studyAreas[i]},{leave,label:'Map'})
+  configure({...defaultPlan(),mode:'area',area:practiceAreas[i]},{leave,label:'Map'})
  }
  // Read-only bridge. Flashcard ratings never substitute for a quiz answer.
  function cardSource(){
@@ -783,11 +783,11 @@ const academy=(()=>{
   const list=[];
   for(const [id,row] of rows){
    const v=data.items[id];
-   if((!v&&!byCode.has(id))||!visible(row))continue;
+   if(!visible(row))continue;
    list.push({id,row,area:area(row),subject:topic(row.name),miss:v?.open?v.order:0,source:v?.open?sources[v.source]:'',expired:!!v?.expired})
   }
   const stats=evidence();
-  return {list,topics:[...Object.keys(subjects),'Regional wines'],stats,level:Math.min(2,state().l)}
+  return {list,topics:Object.keys(subjects).sort(),stats,level:Math.min(2,state().l)}
  }
  return {get temporary(){return !!warning},subjectFor:topic,section,configure,returnPage,leaveQuiz,cardSource,areaLink,atRegion,open,fromStudy,missed,show,change,start,retry,single,more,filter,focus,grade,advance,quiz,review,end,complete,retrySet,nextSet,keypress}
 })();
@@ -983,11 +983,26 @@ Marlborough|Southern Valleys|173.82 -41.55|Along the southern side of the Wairau
   for(const id of node.ids)if(broad.includes(id))places.get(node.parent).ids.push(id);
   if(!node.children.length)node.ids=node.ids.filter(id=>!broad.includes(id))
  }
+ // Append pins so earlier map, cellar and study identifiers never shift.
+ const scales={"Pessac-Léognan":[0.43,0],"Bouzeron":[0.24,0],"Zotzenberg":[0.11,0],"Château-Grillet":[0.12,0],"Hermitage":[0.17,0],"Southwest France":[2.9,0],"Bergerac":[0.45,0],"Monbazillac":[0.18,0],"Cahors":[0.58,0],"Gascony":[1.34,0],"Armagnac":[0.87,0],"Jurançon":[0.44,0],"Madiran":[0.48,0],"Cognac":[1.65,0],"Languedoc":[2.1,0],"Limoux":[0.54,0],"Clairette du Languedoc":[0.28,0],"Picpoul de Pinet":[0.23,0],"Roussillon":[1.2,0],"Franken":[1.84,0],"Baden":[3.3,0],"Hunter Valley":[1.9,0],"Catalonia":[2.64,0],"Penedès":[0.58,0],"Getaria":[0.38,0],"Rueda":[0.68,0],"Madeira":[0.82,0],"Friuli Colli Orientali":[0.49,0],"Prepotto":[0.14,0],"Teroldego Rotaliano":[0.19,0],"Alto Adige":[0.81,0],"Veneto":[1.65,0],"Soave":[0.42,0],"Roero":[0.41,0],"Asti":[0.69,0],"Acqui":[0.39,0],"San Gimignano":[0.31,0],"Emilia-Romagna":[2.1,0],"Marche":[1.65,0],"Abruzzo":[1.57,0],"Umbria":[1.2,0],"Greece":[7.8,300],"Naoussa":[0.48,0],"Nemea":[0.59,0],"Santorini":[0.4,0],"Maule Valley":[1.91,0]};
+ const addedPins=Object.keys(phoneBank.pins);
+ for(const name of addedPins){
+  const pin=phoneBank.pins[name];
+  if(!places.has(phoneBank.parents[name]))throw Error('Missing Atlas parent '+name);
+  add(name,phoneBank.parents[name],pin.longitude,pin.latitude,...(scales[name]||[.4,0]),pin.guide)
+ }
+ const directory=phoneBank.origins;
+ for(const [grape,locations] of directory){
+  for(const name of locations){
+   const place=places.get(name);
+   (place.localGrapes??=[]).push(grape)
+  }
+ }
  const entries=[...places.values()];
  const ancestors=a=>a?[...ancestors(places.get(a.parent)),a]:[];
  const area=a=>ancestors(a).reverse().find(t=>t.grapes);
  const countries=[...new Set(entries.filter(a=>a.iso&&places.get(a.parent)?.iso!==a.iso))];
- return {places,entries,ancestors,area,countries,regions:entries.filter(t=>t.grapes)}
+ return {places,entries,ancestors,area,countries,directory,regions:entries.filter(t=>t.grapes)}
 })();
 ;
 /* atlas-art.js */
@@ -1114,6 +1129,13 @@ const atlasArt=(()=>{
    }
   }
   for(const g of atlasEarth.land)ring(g,map,g[0]);
+  // The small volcanic islands around the caldera disappear at base map resolution.
+  // Schematic coastlines at the same millidegree scale as the original geography.
+  if(left<25510&&right>25300&&top>36305&&bottom<36500){
+   ring([300,25340,36338,25492,36483,25346,36462,25361,36476,25397,36478,25430,36466,25451,36454,25464,36430,25478,36406,25487,36392,25491,36368,25475,36352,25450,36340,25428,36344,25402,36354,25372,36354,25353,36357,25375,36368,25407,36371,25422,36384,25427,36402,25424,36421,25423,36436,25406,36452,25376,36461,25346,36462],map,300);
+   ring([300,25329,36398,25361,36463,25348,36460,25358,36437,25354,36417,25342,36404,25332,36419,25332,36441,25348,36460],map,300);
+   ring([300,25382,36393,25411,36417,25386,36409,25396,36414,25408,36407,25400,36396,25387,36398,25386,36409],map,300)
+  }
   for(const g of atlasEarth.lakes)ring(g,lake,1);
   const water=new Uint16Array(cells);
   for(let i=0;i<cells;i++){
@@ -1765,11 +1787,19 @@ const atlas=(()=>{
  // Keep the camera and scroll position, without keeping a detached canvas.
  function capture(snap=atlasMap.snapshot()){
   const restore=rememberPane(),node=here;
+  const search=$('grapeLookup')?.open?[$('grapeTerm').value,$('grapePick').value]:null;
   const score=panel==='results'?{round,origin:quizBase}:null;
   return ()=>{
    here=node;
    if(score){round=score.round;quizBase=score.origin;results()}
-   else renderPlace(node.id,snap);
+   else {
+    renderPlace(node.id,snap);
+    if(search){
+     $('grapeLookup').open=true;
+     $('grapeTerm').value=search[0];
+     filterGrapes(search[0],search[1])
+    }
+   }
    restore()
   }
  }
@@ -1786,7 +1816,7 @@ const atlas=(()=>{
   return '<div class="mapRim"><div id="atlasPane" class="'+(quiz?'testMap':'')+'"><canvas id="atlasCanvas" aria-label="Map of '+esc(a.name)+', north at the top" role="img" width="252" height="'+height(a)+'"></canvas><div id="pinLayer"></div></div></div>'
  }
  function header(a){
-  const pre=a.id?parent(a).name:'15 countries · 43 study areas';
+  const pre=a.id?parent(a).name:countries.length+' countries · '+186+' locations';
   return '<div class="placeHeader"><canvas id="atlasScene" width="252" height="54" aria-hidden="true"></canvas><div><span class="kicker">'+esc(pre)+'</span><h3>'+esc(a.id?a.name:'Wine country')+'</h3></div></div>'
  }
  function zoomTools(){
@@ -1811,15 +1841,61 @@ const atlas=(()=>{
    return '<details class="atlasBottle"><summary>'+esc(w.label)+'</summary><p>'+esc(w.grape)+' · '+esc(w.style)+'</p><p>'+esc(w.fruit[0].toUpperCase()+w.fruit.slice(1))+'</p></details>'
   }).join('')
  }
+ // Index by variety, independent of the ranked question pools.
+ const foldGrape=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ß/g,'ss').replace(/[^a-z0-9]/g,'');
+ const lookup=atlasGuide.directory.map(([name,names,synonyms],i)=>({
+  name,i,terms:foldGrape(name+' '+synonyms),nodes:names.map(n=>places.get(n))
+ }));
+ // Wine names point to the same places as the study guide. No new pins or quiz content.
+ const wineIndex=phoneBank.directory;
+ for(const item of [...wineIndex.labels,...phoneBank.locations.map(name=>({name,areas:[name],aliases:[],guide:'',...wineIndex.context[name]}))]){
+  const nodes=item.areas.map(p=>places.get(p));
+  const terms=foldGrape([item.name,...item.aliases].join(' '));
+  const shared=lookup.find(x=>x.name===item.name && x.nodes.length===nodes.length && x.nodes.every(n=>nodes.includes(n)));
+  if(shared){shared.terms+=' '+terms;shared.guide=item.guide}
+  else lookup.push({name:item.name,i:lookup.length,terms,nodes,guide:item.guide});
+ }
+ // Regional comparisons have their own lookup, with no borrowed location.
+ for(const [name,note] of Object.entries(wineIndex.comparisons||{})){
+  const terms=foldGrape([name,note.country,note.region,...note.aliases].join(' '));
+  lookup.push({name,i:lookup.length,terms,nodes:[],guide:note.region+' · '+note.guide});
+ }
+ function localWines(place){
+  const labels=wineIndex.labels.filter(x=>x.areas.includes(place.name));
+  const note=wineIndex.context[place.name]?.guide;
+  return (note?'<p class="atlasSmall">'+esc(note)+'</p>':'')+(labels.length?'<details class="atlasAbout"><summary>Wine labels ('+labels.length+')</summary>'+
+   labels.map(x=>'<p><b>'+esc(x.name)+'</b><br>'+esc(x.guide)+'</p>').join('')+'</details>':'')
+ }
+ function filterGrapes(term,pick=''){
+  const q=foldGrape(term),matches=lookup.filter(x=>!q||x.terms.includes(q));
+  const el=$('grapePick');
+  el.hidden=!matches.length;
+  el.innerHTML='<option value="">'+(q?'Choose a match':'Browse all '+lookup.length)+'</option>'+matches.map(x=>'<option value="'+x.i+'">'+esc(x.name)+'</option>').join('');
+  el.value=matches.some(x=>String(x.i)===pick)?pick:matches.length===1?String(matches[0].i):'';
+  showGrape(matches.length)
+ }
+ function showGrape(count){
+  const id=$('grapePick').value,sel=id===''?null:lookup[+id];
+  $('grapeMatches').innerHTML=sel?(sel.guide?'<p class="atlasSmall">'+esc(sel.guide)+'</p>':'')+'<div class="placeGrid">'+sel.nodes.map(p=>p===here?'<span class="onMap">'+esc(p.name)+' · here</span>':row(p)).join('')+'</div>':
+    count===0?'<p class="atlasSmall">No matches. Try a shorter spelling.</p>':''
+ }
+ function initLookup(){
+  $('grapeTerm').oninput=e=>filterGrapes(e.target.value);
+  $('grapePick').onchange=()=>showGrape();
+  filterGrapes('')
+ }
  function guide(a,scope){
   const r=area(a);
   const bio=r?'<section class="terrain"><div class="kicker">'+esc(r.name)+' · Field notes</div>'+
    [['Grapes',r.grapes],['Climate',r.climate],['Soils',r.soil],['Styles',r.style]].map(([k,v])=>'<div><b>'+k+'</b><span>'+esc(v)+'</span></div>').join('')+'</section>':'';
-  return '<div class="sheet atlasGuide"><p class="atlasClue">'+esc(a.clue)+'</p><div class="atlasIndex" id="atlasIndex">'+destinations(a,scope)+'</div>'+
-   (r&&!serviceView?menuGroup([flashcards.mapLink(a,r),academy.areaLink(r)]):'')+bio+cellarNotes(a)+
-   '<details class="atlasAbout"><summary>About the map</summary><p>Tap a name to open a place. Tap overlapping pins for a closer look. Pinch or use + to zoom, then drag in any direction. Swipe outside the map to scroll the page. Fit restores the map. Quiz uses the pins in view, even with labels hidden.</p>'+
+  const search='<details id="grapeLookup"><summary>Find a grape or wine</summary><input type="search" id="grapeTerm" placeholder="Grape, wine or place" aria-label="Search grapes, wines and origins" autocomplete="off" autocorrect="off" enterkeyhint="search"><select id="grapePick" aria-label="Choose a match"></select><div id="grapeMatches" aria-live="polite"></div></details>';
+  const parentLink=a.id&&parent(a).id?'<div class="placeGrid outerMap">'+button('<span>View '+esc(parent(a).name)+'</span><em aria-hidden="true">›</em>','visit('+parent(a).id+')','mapLink')+'</div>':'';
+  const local=a.localGrapes?'<p class="localGrapes"><b>Look for</b> '+a.localGrapes.map(n=>esc(n.split(' / ')[0])).join(' · ')+'</p>':'';
+  return '<div class="sheet atlasGuide">'+search+'<p class="atlasClue">'+esc(a.clue)+'</p>'+local+localWines(a)+'<div class="atlasIndex" id="atlasIndex">'+destinations(a,scope)+'</div>'+parentLink+
+   (!serviceView&&practiceAreas.includes(a.name)?menuGroup([flashcards.mapLink(a),academy.areaLink(a)]):!serviceView&&phoneBank.locations.includes(a.name)?'<p class="atlasSmall">No local guest lessons yet. Explore the map or try the world quiz.</p>':'')+bio+cellarNotes(a)+
+   '<details class="atlasAbout"><summary>About the map</summary><p>Tap a name to open a place. Tap overlapping pins for a closer look. Pinch or use + to zoom, then drag in any direction. Swipe outside the map to scroll the page. Fit restores the map. Local quizzes stay in the selected place. Choose the world quiz for a wider set.</p>'+
    '<p>Pins mark representative locations. The drawings of estates, peaks and vines are decorative. Official wine zones can cover much larger areas and overlap.</p>'+
-   '<p>Physical geography and country outlines from Natural Earth via World Atlas and sane-topojson. Some smaller waterways and islands are omitted at this scale.</p></details></div>'
+   '<p>Pins show representative locations. Boundaries are approximate. The Santorini coastline is simplified. Physical geography and country outlines from Natural Earth via World Atlas and sane-topojson. Some smaller waterways and islands are omitted at this scale.</p></details></div>'
  }
  function visit(id,group){
   let next=entries[id],snap;
@@ -1866,19 +1942,16 @@ const atlas=(()=>{
   }
   return {node,view,title,pins}
  }
- function quizLabel(scope){
-  if(!scope.pins.length)return 'Fit map to quiz';
-  if(scope.view.zoom>1&&scope.title===scope.node.name)return 'Quiz this view';
-  return 'Quiz · '+scope.title
- }
+ function quizLabel(){const n=poolFor('Atlas').filter(r=>r.places?.includes(here.name)).length;return n?'Local quiz · '+n:'World quiz · 5'}
  function renderPlace(id,snap){
   panel='map';const a=entries[id];
   round=null;here=a;
   const current=scopeFor(a,snap?.view||fitView(a));
-  const actions='<button id="atlasQuiz" class="primary" onclick="atlas.challenge()">'+esc(quizLabel(current))+'</button>';
+  const actions=(quizLabel().startsWith('Local')?'<button onclick="atlas.challenge(true)">World quiz</button>':'')+'<button id="atlasQuiz" class="primary" onclick="atlas.challenge()">'+esc(quizLabel(current))+'</button>';
   let key=indexKey(current);
   folio('Wine Atlas',header(a)+frame(a)+guide(a,current),actions,goBack,trail.length||serviceView?'Back':'Academy','atlas',zoomTools());
   if(trail.length)box.querySelector('.folioTop')?.insertAdjacentHTML?.('beforeend',button(serviceView?'Done':'Academy','close()','atlasExit'));
+  initLookup();
   const scene=$('atlasScene');if(scene?.getContext)atlasArt.banner(scene,a);
   atlasMap.mount(a,pinsFor(a).map(flag),visit,false,false,snap,v=>{
    const scope=scopeFor(a,v),label=quizLabel(scope),action=$('atlasQuiz');
@@ -1897,169 +1970,64 @@ const atlas=(()=>{
    return scope.pins.map(flag)
   })
  }
- const distance=(v,a,b)=>Math.hypot((a.x-b.x)*v.f,a.y-b.y)*v.scale;
- function closeView(v,pins,limit=Infinity){
-  const xs=pins.map(p=>p.x),ys=pins.map(p=>p.y);
-  const left=Math.min(...xs),right=Math.max(...xs),bottom=Math.min(...ys),top=Math.max(...ys);
-  const x=(left+right)/2,y=(bottom+top)/2;
-  const closest=Math.min(...pins.flatMap(a=>pins.filter(b=>b!==a).map(b=>distance(v,a,b))));
-  // Fit the group with room for markers, even on a single line of latitude.
-  const width=(right-left)*v.f*v.scale,height=(top-bottom)*v.scale;
-  const factor=Math.min(limit,28/closest,(v.w-32)/width,(v.h-32)/height);
-  if(factor<=1)return v;
-  return {...v,x,y,scale:v.scale*factor,zoom:v.zoom*factor,span:v.span/factor}
+ function challenge(world=false){
+  const back=returnMap(),place=world?null:here.name;
+  atlasMap.release();
+  bankPractice.start('Atlas',back,place)
  }
- // Lock the roster before enlarging it. Quiz close-ups are independent
- // of the manual zoom limit and never change the player's original view.
- function quizScope(scope){
-  const {view:v,pins}=scope;
-  if(pins.length<2||pins.every(a=>pins.some(b=>distance(v,a,b)>=11)))return scope;
-  return {...scope,view:closeView(v,pins),detail:true}
- }
- // Keep individual choices far enough apart on wider maps too.
- function optionsFor({pins,view},answer){
-  const options=[answer];
-  for(const p of mix(pins)){
-   if(options.every(t=>distance(view,t,p)>=11))options.push(p);
-   if(options.length===4)break
-  }
-  if(options.length===1)options.push(pins.slice().sort((a,b)=>distance(view,b,answer)-distance(view,a,answer))[0]);
-  return mix(options)
- }
- function comparison(scope){
-  const options=optionsFor(scope,pick(scope.pins));
-  if(options.length<3)return;
-  const axes=[['north','y',1],['south','y',-1],['east','x',1],['west','x',-1]];
-  const choices=axes.map(([direction,axis,sign])=>{
-   const sorted=options.slice().sort((a,b)=>sign*(b[axis]-a[axis]));
-   const gap=Math.abs(sorted[0][axis]-sorted[1][axis])*(axis==='x'?scope.view.f:1)*scope.view.scale;
-   return {gap,direction,answer:sorted[0]}
-  });
-  const best=Math.max(...choices.map(c=>c.gap));
-  if(best<10)return;
-  const {direction,answer}=pick(choices.filter(c=>c.gap>=best*.68));
-  return {kind:2,options,answer,prompt:'Which place is farthest '+direction+'?'}
- }
- function questions(scope){
-  const {pins}=scope;
-  if(pins.length===1)return [{kind:3,options:[],answer:pins[0],prompt:'Where is '+pins[0].name+'?'}];
-  const compare=pins.length>=3&&comparison(scope);
-  const targets=mix(pins.filter(p=>p!==compare?.answer)).slice(0,compare?4:5);
-  const chosen=targets.map((answer,i)=>({
-   kind:i%2,answer,options:optionsFor(scope,answer),
-   prompt:i%2?'Which place does the gold pin mark?':'Find '+answer.name+' on the map.'
-  }));
-  if(compare)chosen.splice(2,0,compare);
-  return chosen
- }
- function challenge(){
-  if(panel!=='map'&&panel!=='results')return;
-  let scope;
-  if(panel==='results')scope=round.scope;
-  else{
-   const snap=atlasMap.snapshot()||{id:here.id,view:fitView(here),hidden:false};
-   scope=scopeFor(here,snap.view);
-   if(!scope.pins.length){atlasMap.zoom(0);return}
-   quizBase=capture(snap);scope=quizScope(scope)
-  }
-  panel='quiz';round={scope,chosen:questions(scope),index:0};
-  render()
- }
- // Preserve the view and the original choices, including the comparison
- // direction. Reordering answers prevents memorizing the previous button.
- function retry(){
-  if(panel!=='results')return;
-  const chosen=round.chosen.filter(q=>!q.correct).map(({kind,prompt,answer,options})=>({
-   kind,prompt,answer,options:mix(options)
-  }));
-  if(!chosen.length)return;
-  const original=round.original||round;
-  panel='quiz';round={scope:original.scope,chosen,index:0,original};render()
- }
- function quizPins(q){
-  const ended=q.correct!=null;
-  if(q.kind===3)return ended?[{place:q.answer,label:q.answer.name,mark:'hit',color:'#20ab6d'}]:[];
-  return q.options.map((place,i)=>{
-   const target=place===q.answer;
-   const mark=ended?(target?'hit':q.pick===i?'miss':''):'';
-   const color=mark==='hit'?'#20ab6d':'#b22e42';
-   if(q.kind===0)return {place,label:'ABCD'[i],letter:true,mark,color};
-   if(ended)return {place,label:place.name,mark,color};
-   const gold=q.kind===1&&target;
-   return {place,label:gold?'?':'',letter:true,quiet:!gold,frozen:true,color:gold?'#ffaf17':q.kind===1?'#44415d':color}
-  })
- }
- function render(){
-  const {scope,chosen,index}=round;
-  const q=chosen[index],ended=q.correct!=null;
-  const scroll=ended?box.querySelector?.('.folioScroll')?.scrollTop:0;
-  const header='<div class="geoMeta"><span>'+esc(scope.title)+'</span><span>'+(index+1)+' / '+chosen.length+'</span></div>';
-  const line='<div class="geoPrompt">'+esc(q.prompt)+'</div>';
-  const cards=q.options.map((a,i)=>button(q.kind===0?'ABCD'[i]:esc(a.name),'answer('+i+')',
-   'geoChoice '+(ended?(a===q.answer?'hit':i===q.pick?'miss':''):''),ended)).join('');
-  const choices=cards?'<div class="geoOptions '+(q.kind===0?'letterOptions':'')+'" style="--choices:'+q.options.length+'">'+cards+'</div>':'';
-  const tips=['Tap a letter on the map or below.','Choose the place name below.','North is at the top.','Tap the map where the pin was.'];
-  const feedback=ended?'<strong class="'+(q.correct?'mint':'coral')+'">'+(q.correct?'Correct':'Answer')+' · '+
-   (q.kind===0?'ABCD'[q.options.indexOf(q.answer)]+' · ':'')+esc(q.answer.name)+'</strong><p>'+esc(q.answer.clue)+'</p>':tips[q.kind];
-  const body=header+line+frame(scope.node,true)+'<div class="mapFeedback" role="status">'+feedback+'</div>';
-  const title=(round.original?'Retry missed':'Map quiz')+(scope.detail?' · Close-up':'');
-  folio(title,body,button(index+1===chosen.length?'See results':'Next question','next()','primary',!ended),exitQuiz,'Map','geo',choices);
-  if(ended)QuestionFeedback.mount(box.querySelector('.mapFeedback'),reportPin(q),'Atlas',scope.title);
-  else Studio.start(q);
-  const action=q.kind===3?dropPin:id=>answer(q.options.findIndex(a=>a.id===id));
-  atlasMap.mount(scope.node,quizPins(q),action,true,ended,{id:scope.node.id,view:scope.view});
-  if(q.drop&&!q.correct){
-   const [x,y]=q.drop;
-   $('atlasPane').insertAdjacentHTML('beforeend','<span class="mapGuess" aria-label="Your guess" style="left:'+x+'%;top:'+y+'%">×</span>')
-  }
-  if(scroll)box.querySelector('.folioScroll').scrollTop=scroll
- }
- function reportPin(q){return {code:'MAP-'+q.answer.id+'-'+q.kind,q:q.prompt,a:q.answer.name,options:q.options.map(a=>a.name),why:q.answer.clue||''}}
- function dropPin(x,y){
-  if(panel!=='quiz'||box.dataset.page!=='geo')return;
-  const q=round.chosen[round.index],v=round.scope.view;
-  if(q?.kind!==3||q.correct!=null)return;
-  const [u,r]=atlasArt.project(v,q.answer.x,q.answer.y);
-  q.drop=[x/v.w*100,y/v.h*100];
-  q.correct=Math.hypot(x-u,y-r)<=20;
-  Studio.record(reportPin(q),'Atlas',q.correct?'correct':'incorrect',q.options[q.pick]?.name||'',q);
-  piano.answer(q.correct);render()
- }
- function answer(i){
-  if(panel!=='quiz'||box.dataset.page!=='geo')return;
-  const q=round.chosen[round.index];if(q.correct!=null||!q.options[i])return;
-  q.pick=i;q.correct=q.options[i]===q.answer;
-  Studio.record(reportPin(q),'Atlas',q.correct?'correct':'incorrect',q.options[q.pick]?.name||'',q);
-  piano.answer(q.correct);render()
- }
- function exitQuiz(){atlasMap.release();quizBase()}
- function next(){
-  if(panel!=='quiz'||round.chosen[round.index]?.correct==null)return;
-  if(++round.index<round.chosen.length)return render();
-  if(!round.original){
-   const key='sommAtlasCorrectV1',before=Number(read(key));
-   const right=round.chosen.filter(q=>q.correct).length;
-   if(right&&Number.isSafeInteger(before)&&before>=0)storeValue(key,String(before+right))
-  }
-  results()
- }
- function results(){
-  panel='results';atlasMap.release();
-  const {chosen,original}=round;
-  const missed=chosen.filter(q=>!q.correct);
-  const score=items=>items.filter(q=>q.correct).length+' / '+items.length;
-  const summary='<div class="practiceScore"><span class="kicker">'+esc(round.scope.title)+'</span><strong>'+score(chosen)+'</strong>'+
-   (original?'<small>First round · '+score(original.chosen)+'</small>':'')+'</div>';
-  const ordered=[...missed,...chosen.filter(q=>q.correct)];
-  const details=ordered.map(q=>button('<span class="'+(q.correct?'mint':'coral')+'" aria-label="'+(q.correct?'Correct':'Missed')+'">'+(q.correct?'✓':'✕')+'</span><span>'+esc(q.answer.name)+'<small>'+
-   (q===missed[0]?'Study next · ':'')+tracks[q.kind]+'</small></span><span>View map</span>','visit('+q.answer.id+')','resultMap')).join('');
-  const actions=button('Play again','challenge()',missed.length?'':'primary')+
-   (missed.length?button('Retry missed','retry()','primary'):'');
-  folio(original?'Retry results':'Map results',summary+'<div class="sheet"><h3>Review the map</h3><div class="mapReview">'+details+'</div></div>',actions,exitQuiz,'Map','atlas')
- }
- return {open,visit,close,returnMap,challenge,retry,answer,next}
+ return {open,visit,close,returnMap,challenge}
 })();
-;
+const bankPractice=(()=>{
+ let deck,i,choice,order,correct,exit,title,again,won,atlasRound,finished;
+ function history(){
+  try{
+   const saved=JSON.parse(read('sommAtlasHistoryV2'));
+   if(Array.isArray(saved?.ids)&&Array.isArray(saved?.recent))return saved
+  }catch{}
+  return {ids:[],recent:[],legacy:Math.max(0,Number(read('sommAtlasCorrectV1'))||0)}
+ }
+ function start(route,back,place){
+  const source=poolFor(route),local=source.filter(r=>r.places?.includes(place));
+  atlasRound=route==='Atlas';won=[];finished=false;
+  const h=history(),priority=r=>Number(h.ids.includes(r.code))*2+Number(h.recent.includes(r.code));
+  const pool=mix(local.length?local:source);
+  if(atlasRound)pool.sort((a,b)=>priority(a)-priority(b));
+  title=atlasRound?(local.length?place:'World quiz'):route;
+  exit=back;again=()=>start(route,back,place);
+  deck=pool.slice(0,5);i=0;correct=0;draw()
+ }
+ function draw(){
+  const r=deck[i];
+  if(!r){
+   if(atlasRound&&!finished){
+    const h=history();h.ids=[...new Set([...h.ids,...won])];h.recent=deck.map(r=>r.code);
+    if(storeValue('sommAtlasHistoryV2',JSON.stringify(h)))storeValue('sommAtlasCorrectV1',String(h.legacy+h.ids.length))
+   }
+   finished=true;
+   return folio(title,'<div class="sheet"><h3>'+correct+' / '+deck.length+' correct</h3></div>',
+    '<button class="primary" onclick="bankPractice.more()">Practice again</button>',exit,'Back','bankPractice')
+  }
+  order=mix(r.options);choice=null;
+  Studio.start(r);
+  const content='<div class="lessonQuiz"><div class="quizMeter">'+(i+1)+' of '+deck.length+'</div><p class="geoPrompt">'+subjectLabel(r.q)+'</p>'+
+    '<div id="bankOptions" class="lessonOptions">'+order.map((x,j)=>'<button class="lessonChoice" onclick="bankPractice.answer('+j+')"><b>'+'ABCD'[j]+'</b><span>'+subjectLabel(x)+'</span></button>').join('')+'</div></div>';
+  folio(title,content,'<button hidden class="primary" id="bankNext" onclick="bankPractice.next()">Continue</button>',exit,'Back','bankPractice')
+ }
+ function answer(j){
+  if(choice!==null||!order[j]||!$('bankOptions'))return;
+  choice=order[j];const r=deck[i],ok=r.a===choice;
+  Studio.record(r,atlasRound?'Atlas':'Blind tasting practice',ok?'correct':'incorrect',choice);
+  if(ok){
+   correct++;
+   if(atlasRound)won.push(r.code)
+  }
+  $('bankOptions').innerHTML='<strong class="'+(ok?'mint':'coral')+'">'+(ok?'Correct':'Answer')+' · '+subjectLabel(r.a)+'</strong><p>'+subjectLabel(r.why)+'</p>';
+  QuestionFeedback.mount($('bankOptions'),r,atlasRound?'Atlas':'Blind tasting practice',title);
+  $('bankNext').hidden=false
+ }
+ return {start,answer,next(){if(!finished&&choice!==null){i++;choice=null;draw()}},more(){again()}}
+})();
+/* Guided map and blind tasting drills use distinct pools. */
 /* cardart.js */
 // A small still life on the open-air study desk. No animated card flips.
 const cardArt=(()=>{
@@ -2138,12 +2106,13 @@ const cardArt=(()=>{
 /* flashcards.js */
 // Independent recall history. A card keeps one schedule in every deck.
 const flashcards=(()=>{
+ const rowsForCards=new Set(studyBank.map(r=>r.code));
  const storage='sommCardsV1',day=86400000,goal=10;
  const labels=['Again','Hard','Good','Easy'],tones=['again','hard','good','easy'];
  const modes={daily:'Daily review',due:'Due now',miss:'Missed questions',star:'Starred',region:'By region',topic:'By subject'};
  const esc=subjectLabel,plural=n=>n+' card'+(n===1?'':'s');
  const button=(text,fn,cls='',disabled=false)=>'<button class="'+cls+'" onclick="flashcards.'+fn+'" '+(disabled?'disabled':'')+'>'+text+'</button>';
- const mapLink=(a,r)=>menuItem(esc(r.name)+' flashcards','flashcards.region('+a.id+')','cards');
+ const mapLink=a=>!practiceAreas.includes(a.name)?'':menuItem(esc(a.name)+' flashcards','flashcards.region('+a.id+')','cards');
  const notice=()=>warning?'<div class="warning" role="alert">'+esc(warning)+'</div>':'';
  const before=(c)=>book.cards[c.id];
  let source,catalog,book,raw,warning='',blocked=false,back,plan,deck,summary,timer;
@@ -2153,7 +2122,7 @@ const flashcards=(()=>{
   const stored=read(storage);
   if(book&&stored===raw)return;
   raw=stored;warning='';blocked=false;historyChanged();
-  book={version:1,cards:{},round:null,total:0};
+  book={version:1,bankEdition:phoneBank.version,cards:{},round:null,total:0};
   if(stored===null)return;
   try{
    const v=JSON.parse(stored),r=v.round;
@@ -2167,6 +2136,13 @@ const flashcards=(()=>{
     !r.ids.every(k=>typeof k==='string'&&k.length)||typeof r.shown!=='boolean'||typeof r.title!=='string'||
     !Array.isArray(r.marks)||r.marks.length>=r.ids.length||r.marks.length>v.total||
     !r.marks.every((n,i)=>valid(n)&&labels[n]&&v.cards[r.ids[i]]?.due&&v.cards[r.ids[i]].rating===n)))throw Error();
+   if(v.bankEdition!==phoneBank.version||v.round?.ids?.some(id=>!rowsForCards.has(id)))v.round=null;
+   for(const id of Object.keys(v.cards)){
+    const key=keyFor(id);
+    if(key!==id&&rowsForCards.has(key)&&!v.cards[key])v.cards[key]=v.cards[id];
+    if(!rowsForCards.has(id))delete v.cards[id]
+   }
+   v.bankEdition=phoneBank.version;
    book=v
   }catch{warning='The flashcard save could not be read. It is protected. New reviews are temporary.';blocked=true}
  }
@@ -2178,83 +2154,19 @@ const flashcards=(()=>{
   // Hints and reveals only change the round. Keep one atomic save without
   // encoding a long rating history again for each of these actions.
   savedCards??=JSON.stringify(book.cards);
-  const json=`{"version":1,"cards":${savedCards},"round":${JSON.stringify(book.round)},"total":${book.total}}`;
+  const json=`{"version":1,"bankEdition":${JSON.stringify(phoneBank.version)},"cards":${savedCards},"round":${JSON.stringify(book.round)},"total":${book.total}}`;
   if(storeValue(storage,json)){raw=json;warning=''}
   else warning='Saving is unavailable. Your flashcard progress will be lost on reload.'
  }
  // Each map lesson is available even in areas with no unlocked guest prompts.
- // Use the same field notes as the Atlas so the lessons stay in sync.
- function fieldCards(){
-  const result=[];
-  // The area is visible before the flip. Test a location within it.
-  const locations={
-   "Bordeaux":["Which two Right Bank appellations near Libourne are especially known for Merlot?","Pomerol and Saint-Émilion","Look for clay and gravel in Pomerol, then limestone slopes farther east in Saint-Émilion."],
-   "Burgundy":["Which of the white Burgundy regions on our map sits on the Serein, well north of the Côte d’Or?","Chablis","The Serein runs through Chablis. Farther south, the Côte de Beaune is home to Meursault."],
-   "Beaujolais":["Which Beaujolais cru takes its name from a windmill?","Moulin-à-Vent","The landmark windmill stands east of Fleurie. The cru is known for structured Gamay."],
-   "Champagne":["Where would you go just south of Épernay for chalk slopes planted mainly to Chardonnay?","Côte des Blancs","The Côte des Blancs is known for Chardonnay. Head west along the Marne and Meunier becomes more prominent."],
-   "Loire Valley":["Which two Loire appellations face each other across the river and are known for dry Sauvignon Blanc?","Sancerre and Pouilly-Fumé","Sancerre sits on the west bank. Pouilly-Fumé faces it from the east."],
-   "Alsace":["On our Alsace map, which village sits just southwest of Colmar?","Eguisheim","Ribeauvillé and Barr are both north of Colmar. The vineyards above Eguisheim rise to the west."],
-   "Rhône":["Where would you start for a Syrah-led red, and where for a Grenache-led blend in the Rhône?","Northern Rhône for Syrah, southern Rhône for Grenache","Côte-Rôtie is a northern example. Many Châteauneuf-du-Pape reds in the south lead with Grenache."],
-   "Northern Rhône":["Which northern Rhône appellation just south of Côte-Rôtie is known for fragrant white wines made from Viognier?","Condrieu","Viognier makes the white wine of Condrieu. Next door in Côte-Rôtie it may join Syrah in a red wine."],
-   "Southern Rhône":["Which southern Rhône appellation west of the river makes only rosé?","Tavel","Nearby Lirac also makes red and white wine. Tavel specializes in rosé."],
-   "Provence":["Where on the Provençal coast would you look for a structured red led by Mourvèdre?","Bandol","This coastal area east of Marseille gives late-ripening Mourvèdre the warmth it needs."],
-   "Italy":["Which two Italian islands would you visit to taste Etna reds and then Cannonau from the hills above the Tyrrhenian Sea?","Sicily, then Sardinia","Mount Etna rises on Sicily’s east side. Sardinia lies farther west, south of Corsica."],
-   "Piedmont":["Which two Nebbiolo appellations lie southwest and northeast of Alba, in that order?","Barolo, then Barbaresco","Barolo is southwest of Alba in the Langhe. Barbaresco is northeast near the Tanaro."],
-   "Northeast Italy":["Which part of northeast Italy would you visit just north of Verona to taste Amarone?","Valpolicella","Corvina is important in both the fresh reds of Valpolicella and Amarone made from dried grapes."],
-   "Tuscany":["Where on the Tuscan coast would you look for vineyards known for Cabernet and Merlot?","Bolgheri","Maritime influence moderates the vineyards. Inland, Chianti Classico is better known for Sangiovese."],
-   "Campania":["Where in Campania, east of Avellino, would you look for ageworthy reds made from Aglianico?","Taurasi","Nearby Fiano di Avellino and Greco di Tufo are known for whites."],
-   "Sicily":["Which port on the west coast of Sicily gives its name to a fortified wine?","Marsala","Look to the Mediterranean on Sicily’s western shore. Etna stands across the island to the east."],
-   "Sardinia":["Which corner of Sardinia is known for Vermentino grown on granite?","Gallura, in the northeast","Sulcis lies at the opposite end of the island, where Carignano grows near the coast."],
-   "Spain and Portugal":["The river flowing west through Ribera del Duero changes its name at the Portuguese border. What do Port growers call it?","The Douro","The same river flows west from Spain into Portugal, past the terraced vineyards of the Douro toward Porto."],
-   "Spain":["Which part of Andalucía would you visit to see Palomino growing on white albariza soil for Sherry?","Jerez","Look near the Atlantic in southern Spain. The pale soil helps store water for the dry summer."],
-   "Galicia":["Where in Galicia would you go for coastal Albariño and then for Mencía on steep inland terraces?","Rías Baixas, then Ribeira Sacra","Rías Baixas faces the Atlantic. The Sil and Miño rivers run past inland terraces in Ribeira Sacra."],
-   "Rioja":["Which Rioja zone surrounds Haro, and which lies farther east around Alfaro?","Rioja Alta, then Rioja Oriental","Atlantic influence is stronger near Haro. The warmer east also suits Garnacha."],
-   "Portugal":["Which Portuguese valley produces both Port and dry reds on steep terraces east of Porto?","Douro","Follow the river inland from Porto to the vineyards on schist slopes."],
-   "Germany":["Where does the Rhine turn west and give many Riesling vineyards a sunny southern exposure?","Rheingau","Where the river runs west, vineyards on its north side can slope south toward the water."],
-   "Austria":["Which Austrian district is famous for the stone terraces along the Danube west of Krems?","Wachau","Riesling and Grüner Veltliner grow on those slopes. The Kamptal follows the Kamp farther north."],
-   "Hungary":["Where in northeastern Hungary do autumn mists encourage noble rot on Furmint?","Tokaj","The Tisza and Bodrog meet near the town of Tokaj. Mist can help concentrate the grapes for sweet Aszú."],
-   "United States":["Which three US wine states would you pass through going north along the Pacific from Mexico to Canada?","California, Oregon and Washington","All three border the Pacific. Most Washington vineyards lie inland, east of the Cascades."],
-   "California":["Which California wine area straddles Napa and Sonoma just north of San Pablo Bay?","Carneros","Cool air from the bay helps Chardonnay and Pinot Noir ripen slowly."],
-   "Napa Valley":["Which Napa Valley district sits between Yountville and Rutherford?","Oakville","Oakville is known for Cabernet Sauvignon. Calistoga lies much farther north."],
-   "Sonoma County":["Which valley northwest of Healdsburg is especially associated with Zinfandel?","Dry Creek Valley","Compare the foggier Russian River Valley, where Pinot Noir thrives."],
-   "Carneros":["Which county are you in on the western side of Carneros, and which is to the east?","Sonoma to the west, Napa to the east","The same appellation spans both counties just north of San Pablo Bay."],
-   "Central Coast":["Where along California’s Central Coast does air from Monterey Bay cool vineyards overlooking the Salinas Valley?","Santa Lucia Highlands","Fog and wind travel inland from the bay. Sta. Rita Hills lies farther south in Santa Barbara County."],
-   "Oregon":["Which Oregon valley runs south from Portland between the Coast Range and the Cascades?","Willamette Valley","The valley is a classic home for Pinot Noir. Rogue Valley lies much farther south."],
-   "Washington":["Which valley on our Washington map crosses into Oregon and is known for Syrah?","Walla Walla Valley","The state line cuts across this growing area. Yakima Valley lies farther northwest in Washington."],
-   "New York":["Where in New York would you look for Riesling beside deep glacial lakes, and where for Merlot on Long Island?","Finger Lakes, then North Fork","Deep lakes help protect vines from winter cold upstate. Long Island’s coastal waters moderate the North Fork."],
-   "Canada":["Which Canadian regions on our map would you visit in Ontario and then British Columbia?","Niagara Peninsula, then Okanagan Valley","Niagara sits beside Lake Ontario. Okanagan Valley lies inland in western Canada."],
-   "Mexico":["Which Mexican wine valley is just inland from Ensenada in Baja California?","Valle de Guadalupe","Pacific air moderates the vineyards. Valle de Parras is farther inland in Coahuila."],
-   "Argentina":["Which Argentine province is home to the high vineyards around Cafayate?","Salta","Cafayate in the Calchaquí Valleys is especially known for aromatic Torrontés."],
-   "Chile":["Which Chilean valley lies between Santiago and Valparaíso and gets cooling air from the Pacific?","Casablanca","Coastal air favors crisp whites. Maipo Valley, south of Santiago, is especially known for Cabernet."],
-   "South Africa":["Which area on our South Africa map is known for old Chenin Blanc bush vines north of Cape Town?","Swartland","The dry hills of Swartland lie north of the city. Stellenbosch is east of Cape Town."],
-   "Australia":["Which Australian wine region in the far southwest is known for both Cabernet and Chardonnay?","Margaret River","The ocean moderates vineyards in southwestern Western Australia. The Barossa and Yarra are much farther east."],
-   "New Zealand":["Which two North Island wine areas on our map are known for gravel-grown Syrah and windswept Pinot Noir, in that order?","Hawke’s Bay, then Martinborough","Hawke’s Bay is on the east coast. Martinborough lies near the southern end of the North Island."],
-   "South Island":["Where in the mountainous interior of New Zealand’s South Island is Pinot Noir grown through dry summers and cold winters?","Central Otago","Central Otago lies well south of Marlborough. Its vineyards are sheltered in the mountainous interior."],
-   "Marlborough":["Which two Marlborough river valleys on our map open toward the coast near Blenheim?","Wairau and Awatere","The Awatere lies south of the Wairau. Both face the eastern coast of New Zealand’s South Island."]
-  };
-  function add(area,type,q,a,why){
-   result.push({id:'field:'+area+':'+type,area,subject:'Regional wines',tier:1,q,a,why,field:true,miss:0})
-  }
-  add('Bordeaux','pauillac','In Pauillac, which grape usually leads the red blend, and what soil is typical?','Cabernet Sauvignon and gravel','Pauillac sits on the Left Bank. Its gravel terraces help drain rainwater.');
-  add('Bordeaux','banks','I’m tasting Pauillac first, then Pomerol. Which grape usually leads each red blend?','Cabernet Sauvignon, then Merlot','Think Left Bank for Pauillac and Right Bank for Pomerol.');
-  for(const r of atlasGuide.regions){
-   const n=r.name,area=({'Rhône':'the Rhône Valley','Loire Valley':'the Loire Valley','United States':'the United States','Southern Rhône':'the southern Rhône','Northern Rhône':'the northern Rhône','South Island':'New Zealand’s South Island','Central Coast':'California’s Central Coast'})[n]||n;
-   add(n,'grape',(r.grapes.includes(',')?'Name two grapes associated with ':'Which grape is most closely associated with ')+area+(r.grapes.includes(',')?'.':'?'),r.grapes,r.style+'.');
-   add(n,'climate','How would you describe the growing climate in '+area+'?',r.climate,r.clue);
-   add(n,'soil','Name a typical soil or rock found in the vineyards of '+area+'.',r.soil,r.clue);
-   add(n,'style','Describe a characteristic wine style from '+area+'.',r.style,'Key grapes include '+r.grapes+'.');
-   add(n,'places',...locations[n])
-  }
-  return result
- }
  function build(){
   source=academy.cardSource();
   // Only the Atlas notes are static. Recheck rank, misses and unanswered
   // questions every time the player comes back from another part of the game.
-  fields??=fieldCards().map(c=>[c.id,c]);
+  fields??=[];
   catalog=new Map(fields);
   for(const {id,row,area,subject,miss,expired,source:origin} of source.list){
-   catalog.set(id,{id,area,subject,miss,expired,source:origin,tier:row.tier,certified:row.certified,drink:!!row.drink,
+   catalog.set(id,{id,area,areas:areaTags(row),subject,subjects:subjectTags(row),miss,expired,source:origin,tier:row.tier,certified:row.certified,drink:!!row.drink,
     q:row.q,a:row.a,why:row.why,options:row.options,
     menu:!!row.dish||!!row.shared||row.name==='Choosing a bottle'||/\b(of these|of your|on (?:your|this) list|of the following)\b/i.test(row.q)})
   }
@@ -2302,20 +2214,14 @@ const flashcards=(()=>{
  function choose(t){
   const {mode,topic,region,tier,size}=plan;
   const match=c=>(tier<0||c.tier===tier)&&
-   (mode==='region'?c.area===region:mode==='topic'?c.subject===topic:mode==='star'?before(c)?.star:
+   (mode==='region'?c.areas.includes(region):mode==='topic'?c.subject===topic||c.subjects.includes(topic):mode==='star'?before(c)?.star:
     mode==='miss'?c.miss:mode==='due'?before(c)?.due:true);
   const due=t.overdue.filter(match),misses=t.lapses.filter(match);
   const daily=mode==='daily';
   let early=false,focus;
   const fits=c=>focus&&c[focus.group==='topic'?'subject':'area']===focus.key;
-  const cards=[],seen=new Set();
-  function take(list,limit=size){
-   for(const c of list){
-    if(cards.length>=limit)return;
-    if(seen.has(c.q))continue;
-    cards.push(c);seen.add(c.q)
-   }
-  }
+  const cards=[];
+  const take=(list,limit=size)=>addStudyCandidates(cards,list,limit,c=>rowsForCards.has(c.id)?catalogById.get(c.id):c);
   // Reserve space for overdue reviews even after a difficult service.
   take(misses,Math.ceil(size/2));take(due);take(misses);
   // Reuse one shuffle across changes to size, level and deck.
@@ -2323,11 +2229,6 @@ const flashcards=(()=>{
   if(!daily&&mode!=='due'&&!cards.length&&!fresh.length){
    take(t.later.filter(match).sort((a,b)=>before(a).due-before(b).due));
    early=cards.length>0
-  }
-  if(mode==='region'){
-   const target=fresh.filter(c=>c.field);
-   take(target.filter(c=>c.id.endsWith(':pauillac')));
-   take(target,Math.min(size,cards.length+1))
   }
   if(daily){
    focus=weak.find(w=>{
@@ -2337,10 +2238,10 @@ const flashcards=(()=>{
    if(focus)take(fresh.filter(fits).sort((a,b)=>a.tier-b.tier),Math.min(size,cards.length+Math.ceil(size/3)));
    const level=Math.max(source.level,book.total<10?0:book.total<30?1:2);
    const wine=fresh.filter(c=>!c.drink&&c.tier<=level);
-   const first=['Wine basics','Grapes & geography','Tasting','Wine service','Vineyard & cellar','Food pairing','Sparkling & sweet wines','Regional wines'];
+   const first=['Wine styles','Structure','How to taste','Guest preferences','Fruit aromas','Other aromas'];
    for(const subject of first){
     if(cards.length>=size)break;
-    const c=wine.find(c=>c.subject===subject&&!seen.has(c.q));
+    const c=wine.find(c=>c.subject===subject&&!cards.includes(c));
     if(c)take([c])
    }
    take(wine)
@@ -2354,7 +2255,7 @@ const flashcards=(()=>{
   launch(page?'miss':'daily',null,academy.returnPage(),page?'Misses':'Academy')
  }
  function region(id){
-  const a=atlasGuide.entries[id],r=a&&atlasGuide.area(a);
+  const r=atlasGuide.entries[id];
   if(!r)return;
   const restore=atlas.returnMap();atlasMap.release();launch('region',r.name,restore,'Map')
  }
@@ -2362,9 +2263,9 @@ const flashcards=(()=>{
  function launch(mode,name,exit,label){
   backLabel=label;
   load();build();back=exit;summary=previous=lastTap=null;
-  plan={mode,topic:'Wine basics',region:name||'Bordeaux',tier:-1,size:10};
+  plan={mode,topic:'Wine styles',region:name||'Bordeaux',tier:-1,size:10};
   const p=book.round?.plan;
-  if(mode==='daily'&&p&&typeof p.mode==='string'&&Object.hasOwn(modes,p.mode)&&source.topics.includes(p.topic)&&studyAreas.includes(p.region)&&
+  if(mode==='daily'&&p&&typeof p.mode==='string'&&Object.hasOwn(modes,p.mode)&&source.topics.includes(p.topic)&&practiceAreas.includes(p.region)&&
    [-1,0,1,2].includes(p.tier)&&[5,10,20].includes(p.size))plan={...p};
   desk()
  }
@@ -2411,7 +2312,7 @@ const flashcards=(()=>{
  }
  function form(t){
   const titles={...modes,due:'Due now · '+t.due,miss:'Missed · '+t.misses,star:'Starred · '+t.star};
-  const field=plan.mode==='region'?select('Region','region',studyAreas.map(n=>[n,n])):
+  const field=plan.mode==='region'?select('Region','region',practiceAreas.map(n=>[n,n])):
     plan.mode==='topic'?select('Subject','topic',source.topics.map(n=>[n,n])):'';
   return '<div class="lessonFields deckFields">'+select('Deck','mode',Object.entries(titles))+field+
    select('Difficulty','tier',[[-1,'All levels'],...bands.map((n,i)=>[i,n])])+
@@ -2577,7 +2478,7 @@ const flashcards=(()=>{
    '<div class="repTrack"><i style="width:'+100*(i+1)/r.ids.length+'%"></i></div>'+
    '<div id="cardAlert" class="warning" role="alert" '+(warning?'':'hidden')+'>'+esc(warning)+'</div>'+
    '<article class="recallPaper"><div class="recallLabel"><span class="kicker">'+esc(tag)+' · '+bands[c.tier]+(c.certified?' · Certified':'')+'</span></div>'+
-   '<div class="cardQuestion">'+esc(c.q)+'</div><div class="goldRule"><i></i></div>'+
+   '<div class="cardQuestion">'+esc(c.q)+'</div>'+listNotes({code:c.id})+'<div class="goldRule"><i></i></div>'+
    '<div class="cardAnswer" id="cardAnswer" role="status" aria-live="polite">'+face(c,r)+'</div></article>';
   page('Flashcards','<div class="recallBody">'+front+'</div>',actions(c,r.shown),()=>desk(),'','recall',tools(c,r));
   if(r.shown)QuestionFeedback.mount($('cardAnswer'),c,'Flashcards');
@@ -3889,7 +3790,7 @@ const tasting=(()=>{
   const content='<div class="tastingRoom"><button type="button" id="glassTouch">'+
     '<canvas id="glassScene" aria-hidden="true"></canvas></button>'+
     '<div id="glassNote" aria-live="polite" aria-atomic="true"></div></div><div hidden id="glassWarning" role="alert" class="warning"></div>';
-  const action='<button type="button" class="primary" id="glassNext" onclick="tasting.advance(event)"></button>';
+  const action='<button onclick="tasting.practice()">Blind tasting tips</button><button type="button" class="primary" id="glassNext" onclick="tasting.advance(event)"></button>';
   folio('Blind Tasting',content,action,leave,'Academy','tasting',tabs);
   mountLevel();
   stage=tastingArt.mount($('glassScene'));bindGlass($('glassTouch'));update();
@@ -4048,7 +3949,8 @@ const tasting=(()=>{
   if(justOpened)Studio.record(reportItem,'Blind tasting',earned===possible?'correct':'incorrect',guessed?.grape||'',glass);
   paintBottle(true,justOpened&&earned===2?5:-1)
  }
- return {open,observe,advance,release,leave,status,level,hint,guess,nextWine,trophyScores,get temporary(){return !!warning}}
+ function practice(){unmount();bankPractice.start('Blind Tastings',render)}
+ return {practice,open,observe,advance,release,leave,status,level,hint,guess,nextWine,trophyScores,get temporary(){return !!warning}}
 })();
 ;
 /* journal-data.js */
@@ -4369,7 +4271,7 @@ const realTasting=(()=>{
    savedItems??=JSON.stringify(book.items);
    const text=`{"v":1,"next":${book.next},"draft":${JSON.stringify(book.draft)},"items":${savedItems}}`;
    if(text===raw||storeValue(storage,text)){raw=text;warning=''}
-   else warning='Storage unavailable. Your journal changes are temporary until you close this page.'
+   else warning='Storage unavailable. Your journal changes are temporary until you close or reload this page.'
   }
   if((typing||warning||prior)&&active())showWarning()
  }
@@ -4421,12 +4323,12 @@ const realTasting=(()=>{
  function welcome(review=false){
   const row=(ico,name,copy)=>`<div>${ico}<div><strong>${name}</strong><p>${copy}</p></div></div>`;
   const content=`<div class="jrHome jrFirst">${scene}<div class="jrInset"><div class="jrIntro">
-   <h3>Taste a real bottle</h3>
+   <h3>Taste a real bottle</h3><p class="jrLocal">Optional, for people of legal drinking age. No alcohol is needed to play.</p>
    ${row(homeGlyph('bottle'),'Take notes','Cover the label. Note the color, aromas and taste.')}
    ${row(lockIcon,'Lock your guess','Guess the grape, origin or age. Then check the label.')}
    ${row(homeGlyph('study'),'Track your progress','Save each bottle to see your accuracy over time.')}
    </div></div></div>`;
-  const notice=warning?'':'<p class="jrLocal">Drafts save as you go. Your journal stays in this browser only.</p>';
+  const notice=warning?'':'<p class="jrLocal">Drafts save as you go. Your journal stays in this browser.</p>';
   const label=book.draft||book.items.length?'Open journal':'Start tasting';
   if(review)screenFor('guide','Tasting Journal',content,'',()=>home(returnTab,true),'Back to journal','',notice);
   else screenFor('welcome','Tasting Journal',content,primary(label,'begin()'),leave,'Academy','',notice);

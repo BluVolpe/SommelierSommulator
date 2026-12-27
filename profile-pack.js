@@ -13,37 +13,10 @@ const signedRep=n=>(n>0?'+':'')+n;
 // Explicit tags for questions filed under broad headings. Never infer a region
 // from distractors, inventory requirements or a word in the explanation.
 const geographicTags=new Map();
-function tagAreas(prefix,groups){
- for(const [area,ids] of Object.entries(groups))for(const id of ids)geographicTags.set(prefix+'-'+id,area)
+for(const r of studyBank){
+ const place=r.places?.[0]||r.wineIds?.map(i=>cellar[i]?.region).find(Boolean);
+ if(place)geographicTags.set(r.code,place)
 }
-tagAreas('intro16',{
- 'Napa Valley':[12],Bordeaux:[61,62,63],Burgundy:[64,65,66,67],Beaujolais:[68],
- 'Loire Valley':[69],Provence:[70],Alsace:[71,72],Rhône:[74],'Southern Rhône':[75],
- Piedmont:[77],Tuscany:[79,80],'Northeast Italy':[81],Italy:[82],Rioja:[83,84],
- Galicia:[85],'Spain and Portugal':[86],'Central Coast':[92],'United States':[93],
- Oregon:[94],Washington:[95],'New York':[96,97],Canada:[98],Mexico:[99],Argentina:[100],
- 'South Africa':[103],'New Zealand':[105]
-});
-tagAreas('medium',{
- 'Loire Valley':[89,90,91,93,443],Alsace:[97,99,100,101,102],Burgundy:[441,442],
- Piedmont:[113,114,116,117,444],'Northeast Italy':[118,121,122,123,125,127],
- Tuscany:[124,129,131,132,137,138,445],Campania:[134],Sicily:[135],Sardinia:[136],
- Spain:[141,143],Galicia:[142],Rioja:[144,145,149,446],Portugal:[153,154,155,157,158],
- Germany:[161,162,163,164,165,166,169,170,404],Austria:[171,173,175],Hungary:[174],
- 'Sonoma County':[178,182,186],Carneros:[179,190],'Central Coast':[183,184],'Napa Valley':[185],
- California:[187],Oregon:[193],Washington:[194,196,197],Canada:[201,203,205,206],
- Argentina:[209,216],Chile:[211,212,213],'South Africa':[217,218],Australia:[220,226,229,231,232],
- Marlborough:[222],'New Zealand':[223,224,447]
-});
-tagAreas('hard',{
- Bordeaux:[1,2,17,18],Burgundy:[3,16],Beaujolais:[4],'Loire Valley':[5,37,38,40],
- 'Southern Rhône':[6],'Northern Rhône':[7],Rhône:[8],Germany:[10,90,91,93],Portugal:[11,88,89,227],
- 'New York':[13],Alsace:[42,43,44],Tuscany:[62,63,64,219,220,221],Piedmont:[66,222],
- 'Northeast Italy':[68,70,72],Sicily:[74],Sardinia:[76],Galicia:[78],Spain:[79,80,81,83,85,228,229],
- Rioja:[84,173,226],Austria:[95],Carneros:[98],California:[99,232],'Napa Valley':[100,101,231],
- 'Central Coast':[103],Argentina:[113],Chile:[112,114],'New Zealand':[118,119],
- Australia:[120,122,123,234],Oregon:[233]
-});
 const areaNames=new Set(['Bordeaux','Burgundy','Rhône','Italy','Spain and Portugal','Germany and Central Europe',
  'United States','The Americas','Southern Hemisphere','Champagne','Central Europe','North America',
  'Galicia','Rioja','Northeast Italy','Piedmont','Tuscany','Germany','Alsace','Loire Valley','Marlborough',
@@ -51,7 +24,7 @@ const areaNames=new Set(['Bordeaux','Burgundy','Rhône','Italy','Spain and Portu
 const aliases=new Map([['Chablis','Burgundy'],['Bordeaux estates','Bordeaux'],['German wine','Germany'],
  ['Italian wine law','Italy'],['Italian estates','Italy'],['Australian Shiraz','Australia']]);
 function questionArea(row){
- if(row.regional)return row.regional==='Mosel'?'Germany':row.regional;
+ if(row.regional)return row.regional;
  if(geographicTags.has(row.code))return geographicTags.get(row.code);
  if(aliases.has(row.name))return aliases.get(row.name);
  if(areaNames.has(row.name))return row.name;
@@ -67,8 +40,21 @@ function updateSkills(book,item){
   const entry=bucket[key]??={right:0,total:0};
   entry.total++;if(item.good)entry.right++
  };
+ if(row.dish&&book.previousPairCredit==null)book.previousPairCredit=book.topics['Food pairing']?.right||0;
  add(book.topics,row.dish?'Food pairing':row.name);
- if(!row.dish&&!row.drink)add(book.areas,questionArea(row))
+ if(!row.dish&&!row.drink){
+  const name=questionArea(row);
+  add(book.areas,name);
+  const v=book.areas[name];
+  if(v&&byCode.has(row.code)){
+   v.ids??=[];
+   if(v.ids.length<5&&!v.ids.includes(row.code))v.ids.push(row.code)
+  }
+ }
+ if(item.good&&!item.expired&&row.advice&&!row.dish){
+  book.recommendations??=[];
+  if(book.recommendations.length<5&&!book.recommendations.includes(row.code))book.recommendations.push(row.code)
+ }
 }
 function countTable(book,shift,item){
  if(!item.table||shift.tables.includes(item.table)||!item.guest?.size)return;
@@ -236,7 +222,7 @@ function payDetails(b){
  const pay='<div class="slip">'+line('Base pay earned',cash(b.earned-b.tips-b.bonuses))+line('Tips',cash(b.tips))+line('Bonuses',cash(b.bonuses))+
   line('Career earnings',cash(b.earned),'sum')+line('Wardrobe purchases',cash(wallet.spent))+
   line('Bottles and racks',cash(personalCellar.summarize().spent))+line('Available to spend',cash(wardrobeBalance()),'banked')+'</div>';
- const terms='<p>At '+levels[s.l]+', each shift pays '+cash(p.base)+' plus '+cash(p.tip)+' per correct recommendation or pairing. A perfect shift adds '+cash(p.perfect)+'.</p>';
+ const terms='<p>At '+levels[s.l]+', each shift pays '+cash(p.base)+' plus '+cash(p.tip)+' per correct recommendation. A perfect shift adds '+cash(p.perfect)+'.</p>';
  const extras='<details><summary>Starred restaurant bonuses</summary>'+
   '<p>Birthdays, anniversaries and demanding guests tip double. A regular adds $5, then $10, then $15 on each successful return. Collectors add $20. A four- or five-star review earns $40 and 8 reputation.</p>'+
   '<div class="slip">'+line('Tableside · first try','$10')+line('Tableside · recovery','$5')+line('Dinner Rush · '+dinnerRush.goal+'% or more',cash(dinnerRush.pay)+' and +'+dinnerRush.rep+' rep')+
@@ -354,7 +340,7 @@ function historyEvent(r){
  if(r.tableside)names.push('Tableside Service');
  if(r.rush)names.push('Dinner Rush');
  if(r.tasting)names.push('Tasting Menu');
- if(r.pairing)names.push('Wine Pairing Dinner');
+ if(r.pairing)names.push('Wine Discovery Dinner');
  if(r.privateEvent)names.push(subjectLabel(privateEvent.contract(r.privateEvent).name));
  if(r.regional)names.push(subjectLabel(r.regional.name)+' night');
  if(r.inspection)names.push(r.inspection.met?'Inspection passed':'Inspection below standard');
@@ -872,7 +858,7 @@ function writeAttire(next){
  const snapshot={...s,attire:next};
  if(!inLobby&&s.floor)snapshot.position=servicePosition();
  const raw=careerExists?encodeCareer(snapshot):JSON.stringify(next);
- if(!storeValue(careerExists?'lastPourV3':styleKey,raw))return 'Couldn’t save this outfit. No money spent. Check your browser storage.';
+ if(!storeValue(careerExists?'lastPourV3':styleKey,raw))return 'Couldn’t save this outfit. No money spent. Check browser storage.';
  if(careerExists){
   diskCareer=raw;
   if(snapshot.position)s.position=snapshot.position
@@ -3358,20 +3344,28 @@ const personalCellar=(()=>{
 // contribute once. When an older backup is replaced, only its compact totals
 // travel into the next career. No third save or mutable cross-tab counter.
 const masteryTarget=3;
-const studyAreas=[...new Set(bank.filter(r=>!r.drink&&!r.dish).map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'en'));
-const areaMastered=v=>v&&v.total>=5&&v.right*5>=4*v.total;
+const studyAreas=[...new Set(studyBank.filter(r=>!r.drink&&!r.dish).map(questionArea).filter(Boolean))].sort((a,b)=>a.localeCompare(b,'en'));
+const practiceAreas=[...new Set([...studyAreas,...studyBank.flatMap(r=>r.places||[])])].sort((a,b)=>a.localeCompare(b,'en'));
+const sealTargets=new Map(studyAreas.map(n=>[n,Math.min(5,bank.filter(r=>questionArea(r)===n).length)]));
+const areaMastered=(v,name)=>v&&v.total>0&&v.right*5>=4*v.total&&
+ (v.ids?new Set(v.ids).size>=sealTargets.get(name):v.total>=5);
 const menuAnswer=new Map(cellar.map(w=>[w.label.replace(', ',' — '),w.id]));
 function linkedWines(item){
  const row=byCode.get(item?.code)||regionalNight.rows.get(item?.code);
  if(!row||row.drink)return [];
  // A matching label or an explicit study link is evidence. Other wines in
  // 'needs' can be distractors and do not earn any credit.
- if(row.wineIds?.length)return row.wineIds;
+ if(row.credit?.length||row.wineIds?.length)return [...new Set([...(row.wineIds||[]),...(row.credit||[])])];
  const direct=menuAnswer.get(item.a);
  if(direct!=null&&row.needs?.includes(direct))return [direct];
  if(row.dish&&row.tier===0&&item.a===row.a&&row.needs?.length)return [row.needs[0]];
  return []
 }
+// Credit is tied to assessed decisions. Unwritten wine chapters stay visible in the cellar.
+const creditCapacity=cellar.map(()=>0);
+for(const r of bank)for(const i of linkedWines(r))creditCapacity[i]++;
+const coveredWines=cellar.filter(w=>creditCapacity[w.id]>0);
+const masteryWines=cellar.filter(w=>creditCapacity[w.id]>=masteryTarget);
 function addWineMark(marks,id,code){
  if(!cellar[id])return;
  const list=marks[id]??=[];
@@ -3383,7 +3377,7 @@ function markBottle(marks,item){
 function seedMilestones(state,b){
  const data={wines:{},seals:[],peak:state.rep||0,rank:state.l};
  for(const item of state.log||[])markBottle(data.wines,item);
- for(const name of studyAreas)if(areaMastered(b.areas[name]))data.seals.push(name);
+ for(const name of studyAreas)if(areaMastered(b.areas[name],name))data.seals.push(name);
  return data
 }
 // One entry per completed special table. Earlier receipts include successful
@@ -3416,7 +3410,7 @@ function recordSpecial(t,r){
 function blankTotals(){
  return {shifts:0,goldenBells:0,earned:0,tips:0,bonuses:0,covers:0,perfect:0,promotions:0,correct:0,wrong:0,timeout:0,
   tables:0,spent:0,purchases:[],nightTypes:[],rushWins:0,inspectionWins:0,peakBottles:0,peakSets:0,
-  special:guestTotals(),pairs:0,streak:0,rank:0,peak:0,payBest:0,tipBest:0,guestBest:0,
+  special:guestTotals(),recommendations:[],pairs:0,streak:0,rank:0,peak:0,payBest:0,tipBest:0,guestBest:0,
   venues:levels.map(()=>({shifts:0,perfect:0,pay:0})),areas:{},wines:{},seals:[],partial:false}
 }
 function mergeTotals(t,x){
@@ -3433,9 +3427,11 @@ function mergeTotals(t,x){
  x.venues.forEach((src,i)=>{
   const dest=t.venues[i];dest.shifts+=src.shifts;dest.perfect+=src.perfect;dest.pay=Math.max(dest.pay,src.pay)
  });
+ t.recommendations=[...new Set([...t.recommendations,...(x.recommendations||[])])].slice(0,5);
  for(const [name,v] of Object.entries(x.areas)){
   if(!studyAreas.includes(name))continue;
-  const row=t.areas[name]??={right:0,total:0};row.right+=v.right;row.total+=v.total
+  const row=t.areas[name]??={right:0,total:0};row.right+=v.right;row.total+=v.total;
+  if(v.ids||row.ids)row.ids=[...new Set([...(row.ids||[]),...(v.ids||[])])].slice(0,5)
  }
  for(const [id,list] of Object.entries(x.wines))for(const code of list)addWineMark(t.wines,id,code);
  t.seals=[...new Set([...t.seals,...x.seals])];
@@ -3466,7 +3462,8 @@ function careerContribution(state){
   t.spent+=price;t.purchases.push(key)
  }
  for(const k of ['earned','tips','bonuses','covers','perfect','promotions'])t[k]=b[k];
- t.pairs=b.topics['Food pairing']?.right||0;
+ t.recommendations=(b.recommendations||[]).slice(0,5);
+ t.pairs=b.previousPairCredit??(b.topics['Food pairing']?.right||0);
  t.streak=b.best;t.rank=Math.max(m.rank,state.l);t.peak=Math.max(m.peak,state.rep||0);
  for(const r of b.reports){
   if(r.level&&r.tableside?.clean)t.goldenBells++;
@@ -3513,7 +3510,7 @@ function lifetimeTotals(other){
 function combinedTotals(reserve){
  const t=mergeTotals(careerContribution(savedService||s),reserve);
  t.seals=t.seals.filter(name=>studyAreas.includes(name));
- for(const name of studyAreas)if(areaMastered(t.areas[name])&&!t.seals.includes(name))t.seals.push(name);
+ for(const name of studyAreas)if(areaMastered(t.areas[name],name)&&!t.seals.includes(name))t.seals.push(name);
  t.mastered=cellar.filter(w=>t.wines[w.id]?.length>=masteryTarget).length;
  return t
 }
@@ -3561,10 +3558,10 @@ const awardShelves=[
  ]],
  ['Service',[
   ['perfect','Perfect','Flawless Service','Get every request right in one full shift.',1,t=>t.perfect],
-  ['pair','Pair','Perfect Pair','Recommend the right wine for five dishes.',5,t=>t.pairs],
+  ['pair','Advice','Trusted Advisor','Answer five different guest recommendations correctly in Career.',5,t=>Math.min(5,t.pairs+(t.recommendations?.length||0))],
   ['streak','Streak','Unshakeable','Answer 25 requests correctly in a row.',25,t=>t.streak],
   ['familiar','Familiar','Familiar Face','Serve your first returning guest at a starred restaurant.',1,t=>t.special.returns],
-  ['usual','Usual','The Usual','Get 10 returning guests’ pairings right.',10,t=>t.special.wins.regular||0],
+  ['usual','Usual','The Usual','Answer 10 returning guests correctly.',10,t=>t.special.wins.regular||0],
   ['vip','VIPs','VIP Treatment','Get the wine and service right for 10 VIPs.',10,t=>t.special.wins.vip||0],
   ['critic','Critic','Critic’s Choice','Earn five stars in The Evening Review.',1,t=>t.special.fiveStars],
   ['bell','Bell','Golden Bell','Get all three tableside decisions right on the first try in one shift.',1,t=>t.goldenBells],
@@ -3577,7 +3574,7 @@ const awardShelves=[
   ['italy','Italy','Italian Journey','Earn seals for Piedmont, Northeast Italy and Tuscany.',italianRegions.length,countSeals(italianRegions)],
   ['expert','Bordeaux','Bordeaux Expert','Answer 50 Bordeaux questions correctly in Career.',50,t=>t.areas.Bordeaux?.right||0],
   ['burgundy','Burgundy','Burgundy Scholar','Answer 100 Burgundy questions correctly in Career.',100,t=>t.areas.Burgundy?.right||0],
-  ['globe','All regions','Globetrotter','Earn every regional seal. Each needs 80% accuracy over at least five answers.',studyAreas.length,countSeals(studyAreas)]
+  ['globe','All regions','Globetrotter','Earn every regional seal. Reach 80% accuracy across five different questions per area, or all available if fewer.',studyAreas.length,countSeals(studyAreas)]
  ]],
  ['Education',[
   ['quiz','Quiz','Top Marks','Finish an Academy quiz with at least 10 answers and no misses.',10,t=>t.school?.quiz||0],
@@ -3595,8 +3592,8 @@ const awardShelves=[
   ['tailor','Suit','Tailor Made','Buy a jacket, a vest and a tie in the Wardrobe.',3,t=>['jacket','vest','tie'].filter(k=>t.purchases.some(key=>key.startsWith(k+'.'))).length],
   ['dressed','Fashion','Dressed to Impress','Spend $5,000 in the Wardrobe across your careers.',5000,t=>t.spent],
   ['case','Case','A Full Case','Master 12 wines by answering three different questions per wine.',12,t=>t.mastered||0],
-  ['list','List','Cover to Cover','Earn at least one Career mark on every wine in the house list.',cellar.length,t=>cellar.filter(w=>t.wines[w.id]?.length).length],
-  ['complete','Wines','Complete Sommelier','Master every wine on the house list.',cellar.length,t=>t.mastered||0]
+  ['list','List','Cover to Cover','Earn a Career mark on all '+coveredWines.length+' wines with active lessons.',coveredWines.length,t=>coveredWines.filter(w=>t.wines[w.id]?.length).length],
+  ['complete','Wines','Complete Sommelier','Master all '+masteryWines.length+' wines with at least three lessons.',masteryWines.length,t=>masteryWines.filter(w=>t.wines[w.id]?.length>=masteryTarget).length]
  ]],
  ['Prestige',[
   ['slam','Slam','Grand Slam','Finish a perfect shift at each restaurant.',levels.length,t=>t.venues.filter(v=>v.perfect>0).length],
@@ -4044,7 +4041,7 @@ function goalText(d,t,win){
   return 'Buy a '+left.join(' and a ')+' in the Wardrobe.'
  }
  if((d.id==='list'||d.id==='complete')&&d.goal-d.value(t)===1){
-  const wine=cellar.find(w=>(t.wines[w.id]?.length||0)<(d.id==='list'?1:masteryTarget));
+  const wine=(d.id==='list'?coveredWines:masteryWines).find(w=>(t.wines[w.id]?.length||0)<(d.id==='list'?1:masteryTarget));
   if(wine)return (d.id==='list'?'Earn a mark on ':'Master ')+subjectLabel(wine.label)+'.'
  }
  if(d.id==='impeccable'&&d.value(t)>=6){
@@ -4053,7 +4050,7 @@ function goalText(d,t,win){
  }
  if(d.id==='slam'&&d.value(t)>=2)return 'Get a perfect shift at '+levels.filter((_,i)=>!t.venues[i].perfect).join(' and ')+'.';
  if(d.id==='nights'&&d.value(t)>=5){
-  const labels=['Tableside Service','Dinner Rush','Tasting Menu','Wine Pairing Dinner','Private Event','Regional Night','Inspection'];
+  const labels=['Tableside Service','Dinner Rush','Tasting Menu','Wine Discovery Dinner','Private Event','Regional Night','Inspection'];
   return 'Finish '+labels.filter((_,i)=>!t.nightTypes.includes(awardNights[i])).join(' and ')+' to complete every special night.'
  }
  if(d.id==='globe'&&missing(studyAreas).length<=3)return 'Earn your remaining seals in '+missing(studyAreas).join(', ')+'.';
@@ -4083,12 +4080,12 @@ function masterHeader(title,count,total,help){
   '<div class="masterList" id="masterList"></div>'
 }
 function regionPage(t){
- return masterHeader('Regional mastery',t.seals.length,studyAreas.length,'Earn a permanent seal with 80% accuracy over at least five answers. Tap a region for your goal.')+
-  '<p class="honorNote">Only regional wine questions in Career count. Pairings and unanswered calls are excluded.</p>'
+ return masterHeader('Regional mastery',t.seals.length,studyAreas.length,'Reach 80% accuracy and try five distinct questions, or all available if fewer. Tap a region for your goal.')+
+  '<p class="honorNote">Only regional wine questions in Career count. Unanswered calls are excluded.</p>'
 }
 function winePage(t){
- return masterHeader('Wine mastery',t.mastered,cellar.length,'Get three different questions right about a wine to master it. Tap a wine for tasting notes.')+
-  '<p class="honorNote">Wine questions, recommendations and house pairings count in Career. One answer can earn a mark for each of two wines. Marks carry over between careers.</p>'
+ return masterHeader('Wine mastery',masteryWines.filter(w=>t.wines[w.id]?.length>=3).length,masteryWines.length,'Get three distinct marks to master a wine. Wines with fewer than three lessons are listed for study. Tap a wine for tasting notes.')+
+  '<p class="honorNote">Wine questions and recommendations count in Career. One answer can earn a mark for each of two wines. Marks carry over between careers.</p>'
 }
 function filterMastery(filter){
  if(!masteryFilters[filter]||!(cabinet?.tab===1||cabinet?.tab===2))return;
@@ -4116,16 +4113,11 @@ function emptyMastery(counts,first,second){
  return (counts[1]?'':'<p class="noMarks" data-stage="1">'+first+'</p>')+
   (counts[2]?'':'<p class="noMarks" data-stage="2">'+second+'</p>')
 }
-function sealGoal(right,total){
- // Before five attempts the player may have room for a miss. Once they
- // have fallen behind, each correct answer closes one unit of the gap.
- if(total<5&&right===total){
-  if(!total)return 'Get at least four of your first five questions right to earn this seal.';
-  if(total===4)return 'Answer one more question to earn this seal. You already have four correct.';
-  return 'Get at least '+(4-right)+' of the next '+(5-total)+' questions right to earn this seal.'
- }
- const more=Math.max(5-total,4*total-5*right);
- return more===1?'Get the next question right to earn this seal.':'Get the next '+more+' questions right to earn this seal.'
+function sealGoal(right,total,name,row){
+ const target=sealTargets.get(name),distinct=Math.min(target,new Set(row?.ids||[]).size);
+ const remaining=Math.max(0,4*total-5*right);
+ return distinct+' / '+target+' different questions attempted. Aim for 80% accuracy.'+
+  (remaining?' Get '+remaining+' more right in a row to reach 80%.':'')
 }
 function regionRows(t){
  const counts=[0,0,0];
@@ -4137,7 +4129,7 @@ function regionRows(t){
   const exact=total?100*right/total:0;
   // Rounding up to 80 or 100 would imply a seal or a perfect record.
   const percent=(exact<80&&exact>=79.5)||(exact<100&&exact>=99.5)?Math.floor(10*exact)/10:Math.round(exact);
-  const detail=seal?'Seal earned. You keep it even if your accuracy drops.':sealGoal(right,total);
+  const detail=seal?'Seal earned. You keep it even if your accuracy drops.':sealGoal(right,total,name,t.areas[name]);
   return '<details class="originRow" data-stage="'+stage+'"><summary><span class="originMedal '+(seal?'sealed':'')+'" aria-hidden="true"></span><span class="areaName"><b>'+subjectLabel(name)+'</b>'+
    '<span class="microTrack"><i style="width:'+exact+'%"></i></span></span><span class="originResult">'+(total?right+' / '+total:'Unseen')+'</span><strong>'+(total?percent+'%':'—')+'</strong>'+
    '<span class="readOnly">'+(seal?'Mastered':'Seal pending')+'</span></summary><p>'+detail+'</p></details>'
@@ -4154,10 +4146,10 @@ function wineRows(t){
    if(stage)groupCounts[stage]++;
    counts[stage]++;
    const title=w.label.split(', '),left=masteryTarget-marks;
-   const next=stage===1?'<br>'+(left===1?'Get one more new question right.':'Get two more new questions right.'):'';
+   const next=creditCapacity[w.id]<3?'<br>'+creditCapacity[w.id]+' of 3 lessons available. Mastery will open with more lessons.':stage===1?'<br>'+(left===1?'Get one more new question right.':'Get two more new questions right.'):'';
    return '<details data-stage="'+stage+'" class="wineMark '+(stage===2?'fullWine':'')+'"><summary><i class="pixelBottle '+(i?'redWine':'')+'" aria-hidden="true"></i><span><b>'+subjectLabel(title[0])+'</b><small>'+subjectLabel(title.slice(1).join(', '))+'</small></span>'+
     '<span class="wineMarks" aria-label="'+marks+' out of 3 marks">'+[0,1,2].map(j=>'<i class="'+(marks>j?'lit':'')+'"></i>').join('')+
-    '<small>'+(stage===2?'Mastered':marks+' / 3')+'</small></span></summary>'+
+    '<small>'+(stage===2?'Mastered':creditCapacity[w.id]===0?'Study only':marks+' / 3')+'</small></span></summary>'+
     '<p><b>'+subjectLabel(w.grape)+' · '+subjectLabel(w.country)+'</b><br>'+subjectLabel(w.style)+' · '+subjectLabel(w.fruit)+next+'</p></details>'
   }).join('');
   return '<div class="wineDivider" data-counts="'+groupCounts.join(',')+'" data-label="'+label+'">'+label+' · '+wines.length+'</div>'+marksByWine
@@ -4188,7 +4180,7 @@ function recordPage(t){
   '<div><span class="kicker">Lifetime records</span><strong>'+t.shifts+' '+(t.shifts===1?'shift':'shifts')+'</strong><span>'+t.covers+(t.covers===1?' guest':' guests')+' served</span></div></div>'+
   group('Personal bests',t.streak+' in a row','<div class="slip">'+line('Highest rank',t.shifts||careerExists?roles[t.rank]:'—')+line('Peak reputation',t.peak)+line('Longest correct streak',t.streak)+line('Most guests in one shift',t.guestBest)+line('Highest shift pay',cash(t.payBest))+line('Best tips in one shift',cash(t.tipBest))+'</div>')+
   group('Service',requests?rate(t.correct,requests)+' correct':'No requests','<div class="slip">'+line('Requests',requests)+line('Correct',t.correct)+line('Incorrect',t.wrong)+line('Timed out',t.timeout)+line('Accuracy',rate(t.correct,requests),'sum')+
-  line('Correct food pairings',t.pairs)+line('Tables served',t.tables)+line('Perfect shifts',t.perfect)+line('Promotions',t.promotions)+'</div>')+
+  (t.pairs?line('Earlier food pairings',t.pairs):'')+line('Tables served',t.tables)+line('Perfect shifts',t.perfect)+line('Promotions',t.promotions)+'</div>')+
   group('Special guests',t.special.served+' served',specialRecords(t.special))+
   group('Career earnings',cash(t.earned),'<div class="slip">'+line('Base pay',cash(t.earned-t.tips-t.bonuses))+line('Tips',cash(t.tips))+line('Bonuses',cash(t.bonuses))+line('Total earned',cash(t.earned),'sum')+'</div>')+
   group('Restaurants',venueSummary,venueNote+restaurants)+
@@ -4276,11 +4268,6 @@ function rememberPane(){
   });
   if(next)next.scrollTop=y||0
  }
-}
-function answerPad(action,choices){
- return '<div class="answerPad" role="group" aria-label="Quick answers">'+[0,1,2,3].map(i=>
-  '<button type="button" onclick="'+action+'('+i+')" aria-label="Answer '+('ABCD'[i])+
-  (choices?.[i]?' · '+subjectLabel(choices[i]).replaceAll('"','&quot;'):'')+'">'+('ABCD'[i])+'</button>').join('')+'</div>'
 }
 // Keep each live call in its own column until it leaves. Time priority
 // changes only the highlight and the destination of Serve next.
@@ -4485,7 +4472,7 @@ if(window.visualViewport){
 }
 // For long explanations keep the question still and switch the area below it.
 function showLessonResult(){
- box.querySelector('.answerPad').hidden=true;
+ $('lessonNext').hidden=false;
  $('lessonNext').disabled=false;
  const pane=box.querySelector('.folioScroll');
  if(pane.scrollHeight>pane.clientHeight+1){
@@ -4708,25 +4695,23 @@ function instructions(){
  const steps=[
   ['Serve a table','Tap a table to walk over, or use the bottom button to serve whoever has the least time left. If several tables call, you can pick one from the queue. When the floor is quiet, Next guest skips the wait and starts your walk. On a keyboard, press Space or walk with WASD or the arrow keys.'],
   ['Answer a guest','Tap an answer or its letter. Tap the question to finish the text instantly. Back returns to the floor so you can help another table first. Timers keep running in timed games. Tap the same table to pick up where you left off. Tap the clock or Untimed to pause. On the floor, Main menu pauses service and returns to the title. Timers pause while you read an explanation.'],
-  ['Advance in Career','Standard shifts include one food pairing. Finish with at least 60% satisfaction and enough reputation to earn an offer. Correct recommendations earn tips. A perfect dinner earns a bonus.'],
-  ['Special guests','Each Career shift at a starred restaurant has a 50% chance of one special table. The hostess announces everyone except the critic. Get the pairing right for a bonus. For VIPs, choose the wine and service in one tap.</p><div class="guestGuide">'+celebrations.kinds.map(k=>{
+  ['Advance in Career','Finish with at least 60% satisfaction and enough reputation to earn an offer. Correct recommendations earn tips. A perfect dinner earns a bonus.'],
+  ['Special guests','Each Career shift at a starred restaurant has a 50% chance of one special table. The hostess announces everyone except the critic. Answer the guest correctly for a bonus.</p><div class="guestGuide">'+celebrations.kinds.map(k=>{
    const a=celebrations.reward(k,1);
    const perk=k==='regular'?'+$5–15 · +1 rep':a.rep?'+'+a.rep+' reputation':a.bonus?'+'+cash(a.bonus):a.satisfaction?'+'+a.satisfaction+' satisfaction':'Double tip';
    return '<div>'+celebrations.badge(k)+'<span>'+celebrations.topic(k)+'</span><b>'+perk+'</b></div>'
-  }).join('')+'</div><p>Regulars remember a wine you paired successfully on an earlier starred shift. Get their next pairing right for +1 reputation and an extra $5. Their second happy return earns $10 extra, then $15 each time.</p><p>Satisfaction stops at 100%. Leftover points cover later misses this shift. The usual penalties still apply.'],
+  }).join('')+'</div><p>Regulars remember your advice on an earlier starred shift. Answer their next question correctly for +1 reputation and an extra $5. Their second happy return earns $10 extra, then $15 each time.</p><p>Satisfaction stops at 100%. Leftover points cover later misses this shift. The usual penalties still apply.'],
   ['Undercover critics','About one in ten starred Career shifts has a critic, included in that 50%. They visit unannounced. Answer both requests at their table correctly and reach 80% satisfaction for four stars. A perfect shift earns five. Either earns $40 and 8 reputation. Read The Evening Review at closing or in Profile → History.'],
-  ['Wine faults','On 5% of starred Career shifts, look for the '+celebrations.badge('fault')+' bottle check. Read the guest’s concern and the note below it. At one star, choose the likely cause or the next step. At two or three stars, pick both in one tap.</p><p>A bottle check takes one regular request on a night without a special guest. A correct call earns the usual tip and 3 reputation. Review missed checks in the Academy.'],
-  ['Bottle service','On a separate 5% of starred Career shifts, look for the '+celebrations.badge('bottleService')+' bottle and glass. Help a guest with a cork, sediment, decanting, temperature, glassware or Champagne. Read the note under their question and choose one action or sequence.</p><p>This takes one regular request. A correct answer earns the usual tip and 3 reputation. Retry misses in the Academy.'],
-  ['Guest recovery','Look for the '+celebrations.badge('recovery')+' heart in a speech bubble on 5% of starred Career shifts. Help a guest who dislikes a wine, suspects cork taint, changes their budget or needs an alternative. Read the table note and choose one response.</p><p>A good recovery earns the usual tip and 3 reputation, plus up to '+guestRecovery.satisfaction+' satisfaction points for this shift. Satisfaction tops out at 100%. Retry misses in the Academy.'],
   ['Special nights','Each starred Career shift has a <strong>'+serviceNight.chance*100+'% chance of a special night</strong>, about 1 in 20. The manager briefs you before service. All seven plans are equally likely, and only one happens per shift. Special guests, critics and individual table calls keep their usual chances.</p><p>'+
    celebrations.badge('tableside')+' <strong>Tableside Service</strong><br>Handle the bell table at each of three seatings so the host can seat the next group. Check the plan under Menus → Dinner. Timers pause while you decide. Earn $10 on your first try or $5 on your second. Three first-try successes earn the Golden Bell.</p><p>'+
    '<strong>Dinner Rush</strong><br>Several tables order together, parties arrive sooner and one more table can call at a time. You keep your selected timer. Tap Serve next to reach the table with the least time left. Finish at '+dinnerRush.goal+'% satisfaction or higher to earn '+cash(dinnerRush.pay)+' and +'+dinnerRush.rep+' reputation.</p><p>'+
-   tastingNight.icon()+' <strong>Tasting Menu</strong><br>Serve five courses at one star, six at two or seven at three. Follow the three glasses to one table for three pours. Timers pause while you choose each wine. Earn '+cash(tastingNight.pay)+' per correct pour. Take a guest question on the last visit. You can skip the wait between calls.</p><p>'+
-   '<strong>Wine Pairing Dinner</strong><br>Pair wines with appetizers, entrées and desserts across the room. The sauce, cooking method and guest’s preferences all matter. A table event can take one request. Each correct pairing earns the usual tip. Check your results by course at closing.</p><p>'+
-   privateEvent.icon()+' <strong>Private Event</strong><br>The entire room is booked for a wedding, company dinner or celebration. Reserve Champagne for the welcome and toast, choose dinner wines within budget and cue the team before dessert. The kitchen waits for the room between courses. Host decisions pause the timers and pay '+cash(privateEvent.pay)+' each when correct. The manager corrects any misses. Check Menus → Dinner for the plan and wine bill.</p><p>'+
-   drinkMark('red')+' <strong>Regional Wine Night</strong><br>One of seven regions takes over the menu. Tap the landscape to explore its map. Look for featured bottles at the top of the House list. Guests ask about the region, which wine to pour and one food pairing. Your usual question setting returns next shift.</p><p>'+
-   inspectionNight.icon()+' <strong>Critic Inspection</strong><br>A guide inspector judges the whole room. Finish with at least '+inspectionNight.goal+'% satisfaction, both service checks and the food pairing correct, and no timeouts. Tap Menus → Dinner to check progress. Pass for +'+inspectionNight.rep+' reputation and '+inspectionNight.pay.slice(1).map(cash).join(' / ')+' at one, two or three stars. An undercover critic can review a different table on the same night. The usual 60% job threshold still applies.'],
-  ['Practice in Free Play','Quick practice starts four untimed requests, one at a time. It uses your room, difficulty, questions and House list. Start Free Play uses your own length, pace and timer. Le Ciel adds Certified questions and cocktail recipes. Next dinner keeps your settings. Misses go to the Academy and your Career stays separate.'],
+   tastingNight.icon()+' <strong>Tasting Menu</strong><br>Serve five courses at one star, six at two or seven at three. Follow the three glasses to one table for three pours. Timers pause while you pour each scheduled wine. Earn '+cash(tastingNight.pay)+' per correct pour. Take a guest question on the last visit. You can skip the wait between calls.</p><p>'+
+
+   '<strong>Wine Discovery Dinner</strong><br>Listen to each guest’s preferences and help them choose a wine.</p><p>'+
+   privateEvent.icon()+' <strong>Private Event</strong><br>Check in with the host before each course. Each correct answer earns a bonus.</p><p>'+
+   drinkMark('red')+' <strong>Regional Wine Night</strong><br>The manager features a region suited to your level. Tap the landscape to explore its map. Look for featured bottles at the top of the House list. At least half the questions cover local wines. Wine Discovery uses guest advice regardless of your usual setting. Your usual question setting returns next shift.</p><p>'+
+   inspectionNight.icon()+' <strong>Critic Inspection</strong><br>A guide inspector judges the whole room. Finish with at least '+inspectionNight.goal+'% satisfaction, both service checks correct, and no timeouts. Tap Menus → Dinner to check progress. Pass for +'+inspectionNight.rep+' reputation and '+inspectionNight.pay.slice(1).map(cash).join(' / ')+' at one, two or three stars. An undercover critic can review a different table on the same night. The usual 60% job threshold still applies.'],
+  ['Practice in Free Play','Quick practice starts four untimed requests, one at a time. It uses your room, difficulty, questions and House list. Start Free Play uses your own length, pace and timer. Next dinner keeps your settings. Misses go to the Academy and your Career stays separate.'],
   ['Study at the Academy','Open Missed questions to retry a question or review it with Flashcards. Misses and expired questions from Career and Free Play appear automatically. Star cards for a personal deck. Again and Hard bring cards back sooner. Correct quiz answers clear misses. Practice leaves Career scores alone.'],
   ['Try Blind Tasting','Explore five clues and pick the main grape. Easy gives three free hints, Medium two and Hard one. A match earns two points and a close call earns one. Unscored lets you taste and reveal. Tap Academy to leave and pick up where you stopped.'],
   ['Taste a real bottle','In Academy, open Tasting Journal. Record your impressions, lock a guess, then fill in the label when the wine is revealed. Your history and patterns stay in this browser, separate from Blind Tasting and Career.'],
@@ -4804,7 +4789,7 @@ function careerSaves(status=''){
  const current=unreadable?'Unreadable save':slots.stale?'Changed in another tab':careerExists?summaryOf(s):slots.offline?'Unavailable':'No career started yet';
  const previous=slots.offline?'Unavailable':slots.old?summaryOf(slots.old):slots.raw===null?'Empty':'Unreadable save';
  const notice=slots.warning?'<p role="alert" class="warning">'+slots.warning+'</p>':
-  '<p class="dim">'+(status?'<strong role="status">'+status+'</strong> ':'')+'Your career saves automatically in this browser on this device.</p>';
+  '<p class="dim">'+(status?'<strong role="status">'+status+'</strong> ':'')+'Your career saves automatically in this browser.</p>';
  const actions=slots.warning?
   (slots.stale?'<button onclick="location.reload()">Reload game</button>':slots.offline?'<button onclick="careerSaves()">Try again</button>':''):
   (slots.old?'<button onclick="restoreBackup()">Restore backup</button>':'')+
@@ -4813,7 +4798,7 @@ function careerSaves(status=''){
   ()=>{viewedBackup=undefined;preferences(true)},'','Settings');
  box.dataset.page='careerSaves'
 }
-const defaultSetup={room:0,mode:'Mixed',difficulty:'Mixed',length:'Standard',volume:1,time:90,untimed:false,pairing:true,ids:all.slice()};
+const defaultSetup={room:0,mode:'Mixed',difficulty:'Mixed',length:'Standard',volume:1,time:90,untimed:false,pairing:true,plateMenu:1,ids:all.slice()};
 let temporarySetup;
 function prefills(){
  try{
@@ -4822,8 +4807,8 @@ function prefills(){
      ['Mixed',...bands].includes(f.difficulty)&&['Short','Standard','Extended','Endless'].includes(f.length)&&
      [0,1,2,3].includes(f.volume)&&[60,90,120].includes(f.time)&&Array.isArray(f.ids)&&
      f.ids.length>=4&&f.ids.length<=all.length&&new Set(f.ids).size===f.ids.length&&f.ids.every(i=>all.includes(i))){
-   return {room:f.room,mode:f.mode,difficulty:f.difficulty,length:f.length,volume:f.volume,time:f.time,
-    untimed:f.untimed===true,pairing:f.pairing!==false,ids:f.ids}
+   return {room:f.room,mode:f.mode==='Wine'?'Mixed':f.mode,difficulty:f.difficulty,length:f.length,volume:f.volume,time:f.time,
+    untimed:f.untimed===true,pairing:f.plateMenu!==1||f.pairing!==false,plateMenu:1,ids:f.ids}
   }
  }catch{}
  return {...defaultSetup,ids:all.slice()}
@@ -4861,14 +4846,15 @@ function freePanel(reset=true){
  const select=(label,key,vals,labels=vals)=>'<label>'+label+'<select id="setup-'+key+'" data-key="'+key+'" onchange="setFree(this)">'+vals.map((v,i)=>'<option value="'+v+'" '+(f[key]===v?'selected':'')+'>'+labels[i]+'</option>').join('')+'</select></label>';
  const venue=levels.map((name,i)=>'<button aria-pressed="'+(i===f.room)+'" onclick="setVenue('+i+')"><i data-preview="'+i+'"></i><strong>'+name+'</strong><span>'+(i?'★'.repeat(i)+' · ':'')+rooms[i].plan.length+' tables</span></button>').join('');
  const quick='<button class="quickPractice" onclick="startFree(false,true)">'+homeGlyph('free')+'<span>Quick practice<small>4 untimed requests, one at a time</small></span></button>';
- const topics=['Mixed','Wine','Beyond wine','Recommendations','Wine knowledge'];
+ const topics=modes;
  front('Free Play','<div class="freeSetup"><div class="setupRooms" role="group" aria-label="Restaurant">'+venue+'</div>'+
   '<div class="setupRows">'+select('Difficulty','difficulty',['Mixed',...bands])+select('Length','length',['Short','Standard','Extended','Endless'])+'</div>'+
   '<details id="runOptions" '+(freeExpanded?'open':'')+'><summary>Service options<span id="optionSummary"></span></summary><div class="setupRows">'+
    select('Questions','mode',topics,topics.map(freeTopic))+
    select('Guest pace','volume',[0,1,2,3],['Relaxed','Normal','Busy','Packed'])+
    select('Timer','time',[0,60,90,120],['Off','60 seconds','90 seconds','120 seconds'])+
-   select('Food pairing','pairing',['on','off'],['On','Off'])+'</div><p id="freeInfo" class="dim"></p></details>'+
+   select('Food pairing','pairing',['on','off'],['On','Off'])+
+   '</div><p id="freeInfo" class="dim"></p></details>'+
   menuGroup([menuItem('House list','selectWines()','bottle',f.ids.length+' cellar wines')])+
   '</div>',heldFree?()=>freePanel():closeFront,'<button class="gold" onclick="startFree()">'+(heldFree?'New run':'Start Free Play')+'<small id="runLabel"></small></button>',heldFree?'Back':'Main menu',quick);
  box.dataset.page='freeSetup';showFreeRooms();
@@ -4879,6 +4865,7 @@ function newSetup(){
  freeDraft=prefills();freeScroll=0;freeExpanded=false;freePanel(false)
 }
 function rememberSetup(){
+ if(!$("runOptions"))return;
  freeExpanded=$('runOptions').open;freeScroll=box.querySelector('.menuBody').scrollTop||0
 }
 function setFree(select){
@@ -4896,13 +4883,13 @@ function freeInfo(){
  f.size=f.length==='Short'?4:f.length==='Extended'?12:progression[f.room].length;
  $('runLabel').textContent=(f.length==='Endless'?'Endless':f.size+' requests')+' · '+(f.untimed?'Untimed':f.time+'s');
  $('optionSummary').textContent=[freeTopic(f.mode),['Relaxed','Normal','Busy','Packed'][f.volume],f.pairing?'1 pairing':'No pairing'].join(' · ');
- $('freeInfo').textContent=f.room===3?'Certified topics and cocktail recipes included.':'Le Ciel adds Certified topics and cocktail recipes.'
+ $('freeInfo').textContent=f.pairing?'One request matches a dish already served to the guest.':'Wine questions only.'
 }
 function selectWines(){
  rememberSetup();draft=freeDraft.ids.slice();showWines()
 }
 function showWines(){
- const f=freeDraft,edit=f.pairing||!['Beyond wine','Wine knowledge'].includes(f.mode);
+ const f=freeDraft,edit=true;
  const ids=edit?all:draft;
  const apply=edit?'<button class="gold" id="useWines" onclick="applyWines()">Use selection<small id="listTotal" aria-live="polite"></small></button>':'';
  menuPositions={};
@@ -4955,12 +4942,16 @@ function guardMenuTap(event){
  const button=event.target.closest('button');
  if(!button||!event.detail)return;
  const x=event.clientX,y=event.clientY,now=performance.now(),last=lastMenuTap;
- if(last&&last.button!==button&&now-last.now<300&&Math.hypot(x-last.x,y-last.y)<26){
+ const serving=last&&['serveNext','continueService'].includes(last.button.id);
+ const newChoice=button.closest('.answers,.stationChoices,.lessonOptions');
+ if(last&&last.button!==button&&((serving&&newChoice&&now-last.now<420)||
+    (now-last.now<320&&Math.hypot(x-last.x,y-last.y)<30))){
   event.preventDefault();event.stopImmediatePropagation();return
  }
  lastMenuTap={button,x,y,now}
 }
 box.addEventListener?.('click',guardMenuTap,true);
+$('serveNext').addEventListener?.('click',guardMenuTap,true);
 // The close event can arrive after the next conversation has opened.
 // Drop the hidden menu tree only if it still belongs to a closed dialog.
 box.addEventListener?.('close',()=>{
@@ -4968,7 +4959,7 @@ box.addEventListener?.('close',()=>{
  box.replaceChildren();delete box.dataset.page;
  liveQuestion=null;guestPortrait.release()
 });
-// The floor shortcut and answer pad occupy the same thumb area.
+// Protect the transition from the floor as well as the feedback dialog.
 document.querySelector('main').addEventListener?.('click',guardMenuTap,true);
 function resumeFree(){
  if(!inLobby||!heldFree)return;

@@ -179,47 +179,16 @@ function seatParty(p,phase){
  const t=tables[p.i];p.phase=phase;
  p.people=t.chairs.map(({side,x,y},j)=>({side,x,y,points:[],wait:0,dir:-side,look:p.looks[j]}))
 }
-// Meal progress is independent of the number of sommelier requests.
-function pairedTonight(){return (s.free&&!s.free.pairing)||s.easyNight===s.night&&s.tierPlan?.paired}
-function planMeal(p){
- if(s.floor?.pairing&&pairingNight.current())return pairingNight.planMeal(p);
- if(celebrations.specialOrder(p))return;
- if(s.floor?.privateEvent)return privateEvent.meal(p);
- const menu=dinnerMenu(),flight=tastingNight.current();
- if(flight){
-  // Every guest receives the same dish at a given point in the menu.
-  // The bell tables still call near the start, main and dessert.
-  const last=menu.length-1;
-  if(!p.willAsk)p.requestCourse=-1;
-  else if(tastingNight.featured(p))p.requestCourse=flight.steps[2].course;
-  else if(serviceNight.stepAt(p.i+1))p.requestCourse=[0,last-1,last][p.seating];
-  else if(!pairedTonight()&&!celebrations.owesPair()&&!bottleCalls.active(p)){
-   const order=pick(leastSeen(tonightPairs(s.ids)));
-   p.requestCourse=menu.findIndex(row=>row[0][0]===order.dish.split(' · ')[1])
-  }else p.requestCourse=s.floor.arrivals.length?Math.floor(Math.random()*menu.length):last;
-  p.requestDish=menu[p.requestCourse]?.[0][0];
-  p.course=-1;return
- }
- const options=tonightPairs(s.ids);
- // Let the booked bottle arrive with the course on the manager’s sheet.
- if(serviceNight.stepAt(p.i+1)){
-  p.course=-1;p.requestCourse=p.seating;
-  p.requestDish=pick(menu[p.requestCourse])[0];
-  return
- }
 
- const starters=options.filter(o=>o.dish.startsWith(courses[0]+' · '));
- const firstParty=!s.done&&s.floor.parties[0]===p;
- // Give tables with an early call time for a later conversation.
- if(p.willAsk&&!pairedTonight()&&starters.length&&((!s.l&&p.early)||dinnerRush.current()?.opening.includes(p.i+1))){
-  p.requestDish=pick(leastSeen(starters)).dish.split(' · ')[1];
-  p.requestCourse=0;p.course=-1;return
- }
- const names=leastSeen(firstParty&&starters.length?starters:options).map(o=>o.dish.split(' · ')[1]);
- const used=new Set(s.floor.parties.map(other=>other.requestDish));
- p.requestDish=pick(names.filter(n=>!used.has(n)))||pick(names);
- p.requestCourse=!p.willAsk?-1:s.free&&!s.free.pairing?(p.early?0:pick([0,1])):pairedTonight()?(p.early?0:pick([0,1,1,2])):menu.findIndex(row=>row.some(d=>d[0]===p.requestDish));
- p.course=-1
+function pairedTonight(){return true}
+function planMeal(p){
+ if(s.floor?.privateEvent)return privateEvent.meal(p);
+ const menu=dinnerMenu(),last=menu.length-1;
+ p.course=-1;
+ p.requestCourse=!p.willAsk?-1:tastingNight.featured(p)?tastingNight.current().steps[2].course:
+  serviceNight.stepAt(p.i+1)?[0,last-1,last][p.seating]:
+  p.early||eveningReview.first(p)?0:tastingNight.current()?pick(menu.map((_,i)=>i)):pick([0,1,1,last]);
+ p.requestDish=p.willAsk?pick(menu[p.requestCourse])[0]:undefined
 }
 function placeOrder(p){
  if(p.course==null)planMeal(p);
@@ -478,6 +447,14 @@ function restoreService(){
    for(const [seat,plate] of p.plates.entries()){
     if(!row.some(([name])=>name===plate))p.plates[seat]=row[0][0]
    }
+  }
+ }
+ for(const p of s.floor.parties){
+  if(p.heldQuestion?.dish&&!sameMeal(p.heldQuestion,p)){
+   delete p.heldQuestion;
+   delete s.floor.pairCode;
+   s.floor.mealAt=0;
+   s.asked=s.asked.filter(k=>!mealsByCode.has(k))
   }
  }
  restorePlatedRequest();
@@ -809,121 +786,9 @@ const dinnerRush=(()=>{
 })();
 ;
 /* tasting-menu.js */
-// Menus are fixed for the whole room. A number refers to an existing dish.
-// Each named pour has a guest preference and three bottles from this cellar.
-// Save menu IDs and bottle order so every return to the table is consistent.
 const tastingNight=(()=>{
  const pay=10;
- const menus={
-  lake:{
-   level:1,name:'Lakeside',
-   plates:[0,5,'Brown butter scallop','Duck with cherries',20],
-   flight:[
-    [0,[1,5,11],'I want to taste the brine. Could we start with a dry Chardonnay without the toast?',
-     'Chablis keeps the oyster front and center. Our Sonoma Chardonnay has a much toastier finish.'],
-    [2,[5,9,13],'Can we stay with Chardonnay and find something richer for that brown butter?',
-     'Sonoma brings toasted hazelnut and ripe lemon to the scallop. It’s a step up in richness from the Chablis.'],
-    [3,[38,22,28],'I’d love a light red with the duck. Could you find one with some strawberry to it?',
-     'The Central Coast Pinot has soft tannins and strawberry fruit. It lets the cherry sauce come through.']
-   ]
-  },
-  orchard:{
-   level:1,name:'The Kitchen Garden',
-   plates:[1,10,'Mushroom tartlet','Pepper-crusted beef',21],
-   flight:[
-    [0,[13,8,5],'I love the smell of that basil. Can we start with a dry white that smells a little like fresh herbs?',
-     'Sancerre has a fresh herbal note for the basil and bright acidity for the tomato.'],
-    [2,[25,22,20],'I’m ready for a red, but I’d save the big ones for the beef. What’s light and juicy?',
-     'Beaujolais is light enough for the tartlet. Its fresh cherry fruit leaves room for a firmer red with the beef.'],
-    [3,[22,38,41],'Now for the pepper-crusted beef. Which Cabernet has that dark cherry and vanilla flavor?',
-     'The Napa Cabernet brings dark cherry, vanilla and enough grip for the beef after the lighter Beaujolais.']
-   ]
-  },
-  terrace:{
-   level:1,name:'The Terrace',
-   plates:[6,8,7,'Lamb with rosemary',26],
-   flight:[
-    [0,[15,7,9],'Could we start with a glass that tastes like lime and passion fruit? Something dry for the shrimp.',
-     'Marlborough Sauvignon Blanc has the citrus bite to stand up to cocktail sauce and a tropical fruit note.'],
-    [2,[41,28,32],'I’d like a red with the tomato. Which one has a tart cherry taste and a little oregano?',
-     'Chianti Classico has the tang to match tomato and a savory edge that echoes the herbs.'],
-    [3,[20,25,38],'That was lovely. For the lamb I’d like a firmer red, with blackcurrant and a hint of cedar.',
-     'The Cabernet-led Haut-Médoc brings firmer tannins, dark fruit and cedar to the rosemary crust.']
-   ]
-  },
-  coast:{
-   level:2,name:'The Coast',
-   plates:[4,1,'Sole meunière',10,'Guinea hen with morels',25],
-   flight:[
-    [0,[0,9,7],'I’d like a dry white with a hint of salt and lime. The calamari already has plenty of lemon.',
-     'The saline finish of this Albariño echoes the calamari. Its acidity refreshes the palate after the fried crust.'],
-    [2,[3,1,14],'The sole has browned butter. Could the next white bring a little pear and toast?',
-     'This Pouilly-Fuissé has ripe pear and toast from oak. It carries more weight than the Albariño without overwhelming the fish.'],
-    [4,[35,25,33],'Let’s try a silky red with the morels. I like a little forest floor, but very little grip.',
-     'Volnay gives gentle tannins and an earthy note for the morels. Barolo would bring much more grip.']
-   ]
-  },
-  market:{
-   level:2,name:'Market Supper',
-   plates:[9,2,14,23,'Beef with shallot jus',24],
-   flight:[
-    [0,[14,13,2],'I like both Loire whites. Which one has more grapefruit and flint for that mussel broth?',
-     'Our Pouilly-Fumé leans toward grapefruit and flint. The Sancerre here has more gooseberry.'],
-    [2,[2,1,0],'We’re going to use every drop of that butter. Which white has the texture and toasted nuts to match?',
-     'Meursault has the creaminess and toasted nut character for the butter. The leaner whites would give more contrast.'],
-    [4,[29,20,33],'I’d like a Bordeaux for the beef. Can we keep the tannins soft and get a little plum and cocoa?',
-     'The Merlot-led Pomerol has soft tannins, plum and cocoa. Haut-Médoc would be firmer and more cedar scented.']
-   ]
-  },
-  garden:{
-   level:2,name:'The Courtyard',
-   plates:[5,0,'Tuna with sesame',23,'Lamb with thyme',28],
-   flight:[
-    [0,[13,5,7],'A dry white with the goat cheese, please. I’d like something lemony that brings out the herbs.',
-     'Sancerre has both the acidity to match the cheese and a fresh herb note for the dressing.'],
-    [2,[39,22,41],'Could we ease into reds with the tuna? I’d love an Oregon Pinot with tart cherry fruit.',
-     'Willamette Valley Pinot Noir brings tart cherry and a lighter touch to seared tuna before the lamb.'],
-    [4,[26,42,28],'With the lamb I’d like a fuller Rhône red. More ripe strawberry and dried herbs than smoke.',
-     'Our Grenache-led Châteauneuf-du-Pape has ripe strawberry and dried herbs. The Côte-Rôtie leans toward smoked meat.']
-   ]
-  },
-  summit:{
-   level:3,name:'Sea to Summit',
-   plates:[0,9,'Brown butter scallop',10,23,'Venison with juniper',28],
-   flight:[
-    [0,[1,3,2],'Can we start with white Burgundy? I’d keep the first glass lean and save the oak for the scallop.',
-     'All three are Chardonnay. Our Chablis has no new oak, so the brine comes through before a richer white.'],
-    [2,[2,3,5],'Let’s stay in Burgundy. For this sauce I’d like something from the Côte de Beaune with a creamy, nutty finish.',
-     'Meursault is in the Côte de Beaune. Its creamy texture and toasted nuts pick up the browned butter.'],
-    [5,[42,26,45],'I’d like a Rhône red to finish. Can you find blackberry, violets and a smoky edge for the venison?',
-     'Our Côte-Rôtie brings violet and smoked meat alongside blackberry. The southern Rhône choice is softer and more herbal.']
-   ]
-  },
-  forest:{
-   level:3,name:'The Woodland',
-   plates:[2,5,'Mushroom tartlet',17,23,'Veal with porcini',22],
-   flight:[
-    [0,[11,12,7],'Can we start just off dry for the salmon? I’d love lime and green apple, without much honey.',
-     'The Mosel Kabinett has a little sweetness for the salt and a lime and green apple profile. Our Spätlese is peachier.'],
-    [2,[35,39,25],'Could we move to a delicate Pinot with some earthiness? I’d love a Côte de Beaune village with the mushrooms.',
-     'Volnay is the Côte de Beaune Pinot here. Its forest floor note suits the mushrooms without a heavy tannic finish.'],
-    [5,[33,40,48],'For the porcini I’d like an Italian red with a lot more grip. I love roses and a little tar on the nose.',
-     'Barolo brings the rose and tar notes of Nebbiolo, with enough tannin and acidity for the rich porcini sauce.']
-   ]
-  },
-  harbor:{
-   level:3,name:'The Harbor',
-   plates:[6,4,14,10,23,'Quail with olives',27],
-   flight:[
-    [0,[0,10,15],'Which dry white will give me lime and a saline finish with the shrimp? I’d skip anything grassy tonight.',
-     'The Albariño has a lime and sea salt finish. Our Marlborough Sauvignon Blanc adds a distinct green note.'],
-    [2,[3,1,4],'I’d like a fuller Chardonnay with the lobster. Is there one from the Mâconnais with ripe pear and toast?',
-     'Pouilly-Fuissé is in the Mâconnais. Its ripe pear and oak notes add richness without the pineapple of our Napa Chardonnay.'],
-    [5,[43,45,26],'I’d love Syrah with the quail. Which glass has a peppery finish and a hint of olive?',
-     'Our Saint-Joseph has pepper and olive alongside black raspberry. It echoes the garnish without the sweeter spice of the Australian Shiraz.']
-   ]
-  }
- };
+ const menus={"lake":{"level":1,"name":"Lakeside","plates":[0,5,"Brown butter scallop","Duck with cherries",20],"flight":[[0,[1],"We’re ready for the next glass.","You served the scheduled glass."],[2,[5],"We’re ready for the next glass.","You served the scheduled glass."],[3,[38],"We’re ready for the next glass.","You served the scheduled glass."]]},"orchard":{"level":1,"name":"The Kitchen Garden","plates":[1,10,"Mushroom tartlet","Pepper-crusted beef",21],"flight":[[0,[13],"We’re ready for the next glass.","You served the scheduled glass."],[2,[25],"We’re ready for the next glass.","You served the scheduled glass."],[3,[22],"We’re ready for the next glass.","You served the scheduled glass."]]},"terrace":{"level":1,"name":"The Terrace","plates":[6,8,7,"Lamb with rosemary",26],"flight":[[0,[15],"We’re ready for the next glass.","You served the scheduled glass."],[2,[41],"We’re ready for the next glass.","You served the scheduled glass."],[3,[20],"We’re ready for the next glass.","You served the scheduled glass."]]},"coast":{"level":2,"name":"The Coast","plates":[4,1,"Sole meunière",10,"Guinea hen with morels",25],"flight":[[0,[0],"We’re ready for the next glass.","You served the scheduled glass."],[2,[3],"We’re ready for the next glass.","You served the scheduled glass."],[4,[35],"We’re ready for the next glass.","You served the scheduled glass."]]},"market":{"level":2,"name":"Market Supper","plates":[9,2,14,23,"Beef with shallot jus",24],"flight":[[0,[14],"We’re ready for the next glass.","You served the scheduled glass."],[2,[2],"We’re ready for the next glass.","You served the scheduled glass."],[4,[29],"We’re ready for the next glass.","You served the scheduled glass."]]},"garden":{"level":2,"name":"The Courtyard","plates":[5,0,"Tuna with sesame",23,"Lamb with thyme",28],"flight":[[0,[13],"We’re ready for the next glass.","You served the scheduled glass."],[2,[39],"We’re ready for the next glass.","You served the scheduled glass."],[4,[26],"We’re ready for the next glass.","You served the scheduled glass."]]},"summit":{"level":3,"name":"Sea to Summit","plates":[0,9,"Brown butter scallop",10,23,"Venison with juniper",28],"flight":[[0,[1],"We’re ready for the next glass.","You served the scheduled glass."],[2,[2],"We’re ready for the next glass.","You served the scheduled glass."],[5,[42],"We’re ready for the next glass.","You served the scheduled glass."]]},"forest":{"level":3,"name":"The Woodland","plates":[2,5,"Mushroom tartlet",17,23,"Veal with porcini",22],"flight":[[0,[11],"We’re ready for the next glass.","You served the scheduled glass."],[2,[35],"We’re ready for the next glass.","You served the scheduled glass."],[5,[33],"We’re ready for the next glass.","You served the scheduled glass."]]},"harbor":{"level":3,"name":"The Harbor","plates":[6,4,14,10,23,"Quail with olives",27],"flight":[[0,[0],"We’re ready for the next glass.","You served the scheduled glass."],[2,[3],"We’re ready for the next glass.","You served the scheduled glass."],[5,[43],"We’re ready for the next glass.","You served the scheduled glass."]]}};
  const current=(f=s.floor)=>starredService()&&f?.night===s.night&&f.level===s.l?f.tasting:null;
  const dish=id=>typeof id==='number'?dishes[id][0]:id;
  const menu=()=>menus[current().id].plates.map(id=>[typeof id==='number'?dishes[id]:[id,[]]]);
@@ -986,7 +851,7 @@ const tastingNight=(()=>{
   return '<h3>Tasting Menu</h3><p>“We’ve got '+covers+' covers.'+booking+' I’ve marked three pours for table '+a.table+'.'+
    (steps?' Handle each bell before I seat the next group.':' I’ll wait for your nod between courses.')+'”</p>'+
    '<div class="menuByline"><b>'+m.name+'</b><span>'+m.plates.length+' courses</span></div>'+list(a,false,steps)+
-   '<div class="pourKey">'+icon()+' Table '+a.table+'<span>'+cash(pay)+' per correct pour</span></div>'
+   '<div class="pourKey">'+icon()+' Table '+a.table+'<span>'+cash(pay)+' per pour</span></div>'
  }
  function receipt(r){
   const a=r.tasting;
@@ -1066,13 +931,13 @@ const tastingNight=(()=>{
   if(v.result){
    const good=bonus(v);
    $('pourPanel').innerHTML='<div class="stationResult" role="status"><strong class="'+(good?'mint':'coral')+'">'+
-    (good?'Well paired · +'+cash(pay):'The manager suggests')+'</strong><p>'+label(row[1][0])+'</p><div>'+row[3]+'</div></div>';
+    (good?'Pour served · +'+cash(pay):'The manager suggests')+'</strong><p>'+label(row[1][0])+'</p><div>'+row[3]+'</div></div>';
    QuestionFeedback.mount($('pourPanel'),{code:'FLIGHT-'+a.id+'-'+index,q:row[2],a:label(row[1][0]),
     options:row[1].map(label),why:row[3]},'Wine flight',dish(menus[a.id].plates[v.course]));
    $('serviceClock').hidden=true;$('nextDiner').hidden=false;$('nextDiner').focus({preventScroll:true});return
   }
-  $('pourPanel').innerHTML='<div class="pourAsk">Which wine would you pour?</div><div class="stationChoices">'+
-   v.order.map((id,j)=>'<button onclick="tastingNight.choose('+j+')"><b>'+'ABC'[j]+'</b><span>'+label(id)+'</span></button>').join('')+'</div>'
+  $('pourPanel').innerHTML='<div class="pourAsk">Scheduled pour</div><div class="stationChoices">'+
+   v.order.map((id,j)=>'<button onclick="tastingNight.choose('+j+')"><span>Pour '+label(id)+'</span></button>').join('')+'</div>'
  }
  function choose(j){
   const v=pending();
@@ -1094,6 +959,8 @@ const tastingNight=(()=>{
   if(early(v)){
    release(partyAt(s.pending.table-1));s.pending=null;closeBox();save();return
   }
+  const prior=s.pending,p=partyAt(prior.table-1);
+  s.pending={...prior,...question(p),pourOnly:false};
   save();showQ(true)
  }
  function expire(p){
@@ -1103,546 +970,39 @@ const tastingNight=(()=>{
   if(!early(v))return false;
   release(p);return true
  }
- return {current,menu,book,assign,featured,step,pending,early,finalCourse,report,card,briefing,icon,receipt,review,show,choose,next,expire,pay}
+ return {ids:Object.keys(menus),current,menu,book,assign,featured,step,pending,early,finalCourse,report,card,briefing,icon,receipt,review,show,choose,next,expire,pay}
 })();
 ;
-/* pairing-night.js */
-// Wine Pairing Dinner. The house list is shared, numbered bottles belong
-// to the restaurant cellar. Keep permanent keys for saved meals and retries.
-const pairingNight=(()=>{
- const rows=new Map();
- function add(tier,course,items,minStars=tier===2?2:1){
-  for(const [key,plate,wines,q,why] of items){
-   const code='supper-'+key,needs=wines.filter(Number.isInteger);
-   const options=wines.map(id=>Number.isInteger(id)?
-    (tier?cellar[id].label.replace(', ',' — '):cellar[id].grape):houseList.byName.get(id).label);
-   rows.set(code,{code,tier,minStars,certified:minStars===3,name:'Food pairing',
-    dish:courses[course]+' · '+plate,pour:wines[0],needs,options,a:options[0],q,why})
-  }
- }
- // One star. Start with an obvious contrast in weight, sweetness or texture.
- add(0,0,[
-  ['crumb','Fried calamari',['Champagne Brut',5,38,28],
-   'Which dry, bubbly wine would you serve with fried calamari?',
-   'The bubbles and acidity in Brut Champagne refresh your palate after the fried coating.'],
-  ['cool','Cucumber and dill',[15,32,24,5],
-   'I love the dill in this salad. Which crisp white has a fresh herbal smell?',
-   'Sauvignon Blanc has a grassy edge that echoes the dill. Its bright acidity keeps the cucumber tasting fresh.'],
-  ['shore','Fresh oysters',[9,32,24,5],
-   'I eat my oysters plain. Which light, dry white will let me taste the brine?',
-   'Our Pinot Grigio is light and clean. The richer, oaky Chardonnay would cover up some of that delicate brine.'],
-  ['crostini','Garlic bread',[5,15,24,11],
-   'Which white has a toasty flavor to go with the garlic butter on this bread?',
-   'Our oak-aged Chardonnay has a toasty flavor and enough body to match the butter.'],
-  ['chili','Chili shrimp',[11,15,28,9],
-   'Those shrimp have a kick. Which white has a little sweetness to soften the heat?',
-   'A touch of sugar in our Riesling softens the chili heat. The other whites here are dry.'],
-  ['ham','Prosciutto and melon',[38,24,28,32],
-   'I like red wine with prosciutto. Which one is light enough for the melon too?',
-   'Pinot Noir is the lightest red here. Gentle tannins leave room for the melon alongside the salty ham.']
- ]);
- add(0,1,[
-  ['grill','Grilled ribeye',[24,38,15,9],
-   'I love a well-marbled ribeye. Which red has the firmest tannins?',
-   'Cabernet Sauvignon has firm tannins and plenty of body. A bite of marbled steak softens that grippy feeling.'],
-  ['butter','Lobster with drawn butter',[5,15,11,38],
-   'I’m dipping every bite of lobster in butter. Could I have a big, creamy white to go with it?',
-   'Our Chardonnay has the weight and creamy texture to match the butter without losing the flavor of the lobster.'],
-  ['skin','Roast duck',[38,24,28,32],
-   'Which lighter red has a cherry flavor that would go with the roast duck?',
-   'Pinot Noir has gentle tannins for the duck and fresh acidity to balance the rich skin.'],
-  ['herbs','Goat cheese ravioli',[15,5,32,24],
-   'Which crisp white would bring out the fresh herbs in the goat cheese filling?',
-   'Sauvignon Blanc matches the acidity of the goat cheese and echoes the fresh herbs.'],
-  ['coconut','Thai green curry',[11,9,24,15],
-   'This curry is hot and the coconut milk is rich. Which white is a little sweet and still refreshing?',
-   'Our off-dry Riesling helps soften the chili heat. Its acidity cuts through the coconut milk.'],
-  ['smoke','Beef skewers',[28,38,9,15],
-   'These skewers are pretty smoky. Could I get a big, dark red with lots of plum to stand up to them?',
-   'Malbec has ripe dark plum and enough body for the smoky beef. The lighter Pinot Noir would be easier to lose here.']
- ]);
- add(0,2,[
-  ['orchard','Fresh peaches',['Moscato d’Asti','Champagne Brut',9,38],
-   'I’d like a little fizz with my peaches. Which wine is sweet enough to go with the fruit?',
-   'Moscato d’Asti is sweet with a gentle fizz. The drier Brut can taste sharp after a bite of ripe peach.'],
-  ['cocoa','Chocolate cake',['Ruby Port','Champagne Brut',24,38],
-   'I’d love a sweet red that can keep up with this thick chocolate frosting. Which would you pick?',
-   'Ruby Port has the sweetness and rich berry fruit for chocolate cake. Dry reds can taste bitter after the icing.'],
-  ['honey','Pear tart',['Late Harvest Riesling',5,15,9],
-   'That pear tart has a honey glaze. Which white will still taste sweet after a bite?',
-   'The late harvest wine has enough sweetness for the glaze, with fresh acidity to balance the buttery pastry.'],
-  ['cream','Crème brûlée',['Sauternes','Champagne Brut',5,15],
-   'Which rich, sweet white would you serve with the caramel on this custard?',
-   'Sauternes is rich enough for the custard and sweet enough for the caramel. Its acidity keeps each sip fresh.']
- ]);
- // One and two stars. Let a sauce or a specific preference break the tie.
- add(1,0,[
-  ['vinaigrette','Goat cheese salad',[13,5,7,9],
-   'Could you find a dry white that holds up to this sharp vinaigrette and brings out the chives?',
-   'Sancerre has the acidity to meet the vinegar and a fresh herbal note for the chives. The goat cheese softens its edge.'],
-  ['cure','Smoked salmon',[11,1,9,15],
-   'There’s quite a salty cure on the salmon. Could we balance it with just a hint of sweetness and a squeeze of lime?',
-   'Our Mosel Kabinett is off-dry. A little sugar balances the cure, and lime-like acidity refreshes after the oily fish.'],
-  ['shell','Mussels in white wine',[1,5,7,8],
-   'I’m here for that lemony broth. Which dry white would keep it bright without any oak flavor?',
-   'Our Chablis has lemony acidity and no new oak. It leaves the delicate, briny broth in focus.'],
-  ['tomato','Tomato bruschetta',[41,32,22,28],
-   'Can we start with red? The tomatoes are quite tart and I’d love something with that same bite and a little oregano.',
-   'Chianti Classico has the acidity to match the tomatoes. Sour cherry and dried herbs work with the topping.'],
-  ['quince','Pâté on toast',[7,11,5,1],
-   'I usually put quince preserves on pâté. Is there a white with that flavor and enough zip to cut the richness?',
-   'Demi-sec Vouvray brings quince and a little sweetness. Chenin Blanc’s acidity balances the richness of the pâté.'],
-  ['blini','Salmon blini',['Champagne Brut','Moscato d’Asti',1,5],
-   'The crème fraîche is so thick. Could you bring us something with fine bubbles and a dry finish for the salmon?',
-   'Brut Champagne has a dry finish. The bubbles and acidity clear the cream between bites of salmon.'],
-  ['sesame','Tuna with sesame',[25,28,22,41],
-   'The tuna’s barely seared. Which red would be soft enough for it and taste of fresh cherries, with no oak?',
-   'Our unoaked Beaujolais has fresh cherry fruit and low tannin. It’s light enough for the rare center of the tuna.'],
-  ['lime','Chili shrimp',[15,5,9,8],
-   'I like the heat. Could we keep the wine dry and bring out the lime and cilantro in that sauce?',
-   'Our Marlborough Sauvignon Blanc echoes the lime and herbs. Its bright acidity carries the citrus through the chili.']
- ]);
- add(1,1,[
-  ['crust','Brown butter scallop',[5,1,13,9],
-   'That brown butter tastes almost nutty. Is there a white with a little toast that still has a lemony finish?',
-   'Our Sonoma Chardonnay brings toasted hazelnut to match the browned butter, with ripe lemon to lift the scallop.'],
-  ['sugo','Spaghetti Bolognese',[41,25,32,28],
-   'The sauce has a real tomato tang. Could I get a red with enough acidity for that and a little grip for the beef?',
-   'Sangiovese gives Chianti Classico both acidity and tannin. The lighter Beaujolais has less grip for the ragù.'],
-  ['pepper','Steak with chimichurri',[28,20,38,41],
-   'I’d like a red with dark plum and a floral edge for the garlicky steak. Can you steer clear of cedar?',
-   'The Mendoza Malbec brings black plum and violet, with enough body for the garlic and char. Our Médoc leans toward cedar.'],
-  ['braise','Braised short ribs',[32,25,38,20],
-   'The beef is falling apart. I’d like a round, plummy red to go with it. Nothing too drying, please.',
-   'Our Sonoma Merlot has ripe plum and a rounder feel than the Cabernet-led Bordeaux. It matches the soft braised meat.'],
-  ['leaves','Lamb with rosemary',[20,32,25,38],
-   'The lamb has a good cap of fat. Could we have a firm red with a cedar note alongside the rosemary?',
-   'The Cabernet-led Haut-Médoc has enough tannin for the fat. Its cedar note complements the woodsy rosemary.'],
-  ['ginger','Ginger pork',[8,11,1,13],
-   'There’s a little chili in that ginger glaze. I like floral whites. Is there one with a hint of sweetness and rose?',
-   'Our off-dry Gewürztraminer echoes the ginger and brings rose petals. A little sweetness helps with the heat.'],
-  ['jus','Beef with shallot jus',[22,20,25,38],
-   'I’d love a firm red that picks up the sweet edge of those roasted shallots. Dark cherry and vanilla would be lovely.',
-   'Our Napa Cabernet has dark cherry and vanilla from oak, plus the tannin for beef. The Médoc offers more cedar.'],
-  ['cherry','Duck with cherries',[38,28,24,20],
-   'Could I have a silky red with some tart fruit? I want to cut the duck fat without drowning out the cherry sauce.',
-   'Pinot Noir’s acidity cuts the duck fat. Its gentle tannins and red fruit let the cherry sauce come through.']
- ]);
- add(1,2,[
-  ['praline','Pecan pie',['20 Year Old Tawny Port','Ruby Port','Moscato d’Asti','Late Harvest Riesling'],
-   'The pecans are toasted almost to caramel. Is there a sweet glass with a nutty finish to match?',
-   'Aged Tawny Port brings walnut and dried fig from time in wood. Ruby Port is much more about fresh berries.'],
-  ['berry','Strawberry pavlova',['Brachetto d’Acqui','Moscato d’Asti','Champagne Brut','Ruby Port'],
-   'The meringue is so light. Can we have something sweet and fizzy with red berries to match the strawberries?',
-   'Brachetto d’Acqui has sweet red berry fruit and gentle fizz. Ruby Port would feel heavy next to the meringue.'],
-  ['custard','Crème brûlée',['Sauternes','Moscato d’Asti','Ruby Port','Champagne Brut'],
-   'I’m after a still white with honey and apricot. What would stand up to that caramel crust?',
-   'Sauternes has the honeyed richness for caramel and custard. Its acidity keeps that sweetness in balance.'],
-  ['coffee','Tiramisu',['Pedro Ximénez','Fino Sherry','Ruby Port','Riesling Auslese'],
-   'I’d like something almost syrupy with a raisin flavor to go with the espresso and cocoa. Any ideas?',
-   'Pedro Ximénez gives a rich, sweet raisin and date flavor. Dry Fino would taste especially sharp alongside the cream.'],
-  ['pear','Sliced pears',[7,13,5,9],
-   'These pears are just ripe. Do you have a gently sweet white with a touch of quince and a fresh finish?',
-   'Our demi-sec Vouvray has quince and enough sweetness for fresh pear. Lively acidity keeps the finish clean.']
- ]);
- // More demanding pairings. Several wines suit the dish, but the guest
- // has a reason for preferring one treatment of it over the others.
- add(2,0,[
-  ['brine','Wellfleet oysters',['Manzanilla','Amontillado','Cream Sherry','Sercial Madeira'],
-   'We’d like a fortified wine with our oysters. Which one has a bone-dry, seaside tang to match the brine?',
-   'Manzanilla’s dry, saline finish echoes the oyster liquor. Amontillado has a deeper, nuttier character from oxidation.'],
-  ['broth','Mussels in white wine',[0,1,13,14],
-   'The broth tastes like the sea. Can you keep that salty finish and add a little peach without much of an herbal note?',
-   'Rías Baixas Albariño combines peach with a saline finish. The Loire Sauvignon Blancs bring a more herbal edge.'],
-  ['tempura','Fried calamari',['Cava','Prosecco Extra Dry','Moscato d’Asti','Asti Spumante Dolce'],
-   'I like the contrast of bubbles with fried squid. Which of these gets its fizz in the bottle and has a touch of toast?',
-   'Traditional-method Cava spends time on its lees in the bottle. The toasty note suits the crust and the bubbles lift the oil.'],
-  ['pickle','Salmon blini',[11,12,'Riesling Trocken','Riesling, Wachau'],
-   'The pickled onion is sharp against the salmon. Which Riesling has a little sweetness and more green apple than peach?',
-   'The Mosel Kabinett has a little sugar to soften the onion and green apple freshness. Our Spätlese runs to riper peach.'],
-  ['pastry','Mushroom tartlet',[35,25,18,29],
-   'I love the earthy mushrooms. Can I have a delicate red with that same woodland smell and very little grip?',
-   'Volnay brings forest floor and fine tannins to the mushrooms. Pomerol has earthiness too, but it’s richer and fuller.'],
-  ['fire','Charred peppers',[18,35,41,48],
-   'That pepper still tastes green under the char. Which lighter red picks that up and has a bit of raspberry?',
-   'Our Loire Cabernet Franc shows green pepper and raspberry. Its fresh acidity also brightens the oil on the peppers.'],
-  ['capers','Tuna with sesame',[14,13,0,2],
-   'The capers make this tuna quite punchy. I’d like a smoky, flinty white with a grapefruit edge to cut the sesame oil.',
-   'Our Pouilly-Fumé has flint and grapefruit with the acidity for sesame oil. Our Sancerre leans toward gooseberry and herbs.']
- ]);
- add(2,1,[
-  ['pan','Sole meunière',[2,3,1,0],
-   'The lemon keeps that brown butter light. Can we play up the toasted nuts with a creamy white that still has some bite?',
-   'The Meursault has the toasted nut and cream notes for brown butter, with enough acidity for lemon. Our Pouilly-Fuissé is fruitier.'],
-  ['bird','Guinea hen with morels',[39,38,25,18],
-   'I’d like something with tart cranberry and an earthy finish for the morels. Can we keep the tannin gentle for the hen?',
-   'Willamette Valley Pinot Noir has the cranberry and earth tones for morels. Its light tannins suit the delicate bird.'],
-  ['broiler','Pepper-crusted beef',[42,45,22,26],
-   'There’s a smoky edge to that crust. I’d like a red that echoes it with a little violet and none of that chocolate flavor.',
-   'Our Côte-Rôtie offers smoked meat and violet with the weight for beef. The Australian Shiraz has a richer chocolate note.'],
-  ['thyme','Lamb with thyme',[26,42,49,20],
-   'Can we match the lamb fat with a full, warm red? I’d like ripe strawberry and dried herbs to go with the thyme.',
-   'Grenache-led Châteauneuf-du-Pape has ripe strawberry, herbs and ample body. Our aged Rioja leans toward leather and dried fruit.'],
-  ['porcini','Veal with porcini',[33,35,41,48],
-   'This sauce is rich. Which red has the acidity and grip to cut through the butter and a little rose on the nose?',
-   'Barolo brings Nebbiolo’s acidity, tannin and rose perfume. Volnay suits mushrooms too, but it has much softer tannin.'],
-  ['lardons','Braised short ribs',[29,21,20,22],
-   'The sauce is reduced almost to a glaze. Can we find a plush Bordeaux with plum and cocoa, easy on the cedar?',
-   'The Merlot-led Pomerol echoes the velvety texture of the reduction. Its plum and cocoa suit the dark, slow-cooked beef.'],
-  ['bisque','Lobster with drawn butter',[3,2,1,13],
-   'Could we stay with a dry white Burgundy and bring out the sweetness of the lobster with ripe pear and a little toast?',
-   'Our Pouilly-Fuissé has ripe pear and toast to match the sweet meat and butter. The Meursault is nuttier and creamier.']
- ]);
- add(2,2,[
-  ['orange','Orange almond cake',['Tokaji Aszú','Vin Santo','Pedro Ximénez','Ruby Port'],
-   'There’s candied peel in that cake. Could we echo the marmalade flavor with a sweet wine that still feels bright?',
-   'Tokaji Aszú has a marmalade note and bright acidity from Furmint. Vin Santo is a closer match for the almonds alone.'],
-  ['walnut','Pecan pie',['Bual Madeira','Sercial Madeira','Verdelho Madeira','Malmsey Madeira'],
-   'I love the caramel in this pie. Could we have a Madeira with some sweetness and orange peel, one step below the richest?',
-   'Bual is medium rich with caramel and orange notes. Malmsey would be richer, while Verdelho and Sercial are drier.'],
-  ['cherries','Chocolate cake',['Recioto della Valpolicella','Banyuls','Ruby Port','Brachetto d’Acqui'],
-   'I’d like a still, sweet red with dried cherry for the ganache. Could we skip the fortified wines this time?',
-   'Recioto gets its concentration from dried grapes. It pairs rich cherry fruit with chocolate without added spirit.'],
-  ['fig','Poached pears',['Vin Santo','Sauternes','Riesling Auslese','20 Year Old Tawny Port'],
-   'The pears are stuffed with toasted almonds. Is there a sweet, unfortified wine with dried fig and nuts to go with them?',
-   'Our Tuscan Vin Santo has dried fig and almond notes to echo the filling. Tawny Port has similar flavors but is fortified.']
- ]);
- // Le Ciel also draws from the full cellar.
- add(2,0,[
-  ['miso','Miso scallop',['Amontillado','Fino Sherry','Manzanilla','Oloroso'],
-   'That miso glaze is quite savory. Is there a dry Sherry with both the tang of flor and some roasted hazelnut from time in air?',
-   'Amontillado starts under flor, then ages oxidatively. That combination brings a salty tang and nutty depth to the miso.'],
-  ['fennel','Citrus and fennel',[16,17,8,15],
-   'I love the scent of the fennel. Could I have a dry, floral white with more jasmine and orange blossom than peach?',
-   'The Salta Torrontés adds jasmine and orange blossom to the fennel. Our Mendoza bottling leans toward peach and orange peel.'],
-  ['toast','Pâté on toast',[19,18,35,37],
-   'There’s a little red currant jelly on the pâté. Is there a red with that tart fruit and a pencil-lead note for the herbs?',
-   'Bourgueil has red currant, leafy herbs and graphite. The acidity cuts the pâté, while Chinon leans toward raspberry and pepper.']
- ],3);
- add(2,1,[
-  ['olive','Quail with olives',[43,44,42,45],
-   'I’d love a peppery red for the quail. Can we pick up the black olive sauce with some briny fruit and avoid the smoke?',
-   'Our Saint-Joseph has olive, pepper and black raspberry. It echoes the sauce more closely than the smoky Côte-Rôtie.'],
-  ['game','Venison with juniper',[27,26,43,49],
-   'That juniper is pretty wild. Which full red would bring dark cherry and a licorice note to meet the intensity of the sauce?',
-   'Our Gigondas has the dark cherry and licorice to match the juniper. The Châteauneuf has a riper strawberry character.'],
-  ['confit','Duck confit',[34,33,40,37],
-   'Could we cut through the confit with a high-acid red? I’d like rose and anise with the jus, and very little tar.',
-   'Our Barbaresco has rose, red cherry and anise. Both Nebbiolos have acidity for the duck fat, but the Barolo shows more tar.']
- ],3);
 
- const current=()=>starredService()&&s.floor?.level===s.l&&s.floor.night===s.night?s.floor.pairing:null;
- const lookup=code=>rows.get(code)||byCode.get(code);
- const dishOf=row=>row.dish.split(' · ')[1];
- const courseOf=row=>courses.indexOf(row.dish.split(' · ')[0]);
- const wineOf=row=>row.pour??row.needs[0];
- function glass(o){
-  if(!o.good)return 'empty';
-  const wine=wineOf(lookup(o.code));
-  if(Number.isInteger(wine))return cellar[wine].color?'red':'white';
-  if(['Ruby Port','Brachetto d’Acqui','Recioto della Valpolicella'].includes(wine))return 'red';
-  if(['Pedro Ximénez','Bual Madeira','20 Year Old Tawny Port','Vin Santo','Amontillado'].includes(wine))return 'amber';
-  return 'white'
- }
- // Reserve the actual guest's order before filling the rest of the menu.
- // A critic and an ordinary two-visit party both get dessert at the same seat.
- function book(f){
-  const guest=f.celebration||f.visit,call=bottleCalls.ticket(f);
-  const tiers=mix([...schedule()].map(Number));
-  const total=tiers.length-Number(!!call),sweet=call||f.visit?1:pick([1,2]);
-  const starters=Math.floor((total-sweet)/2);
-  const left=[starters,total-sweet-starters,sweet],plan=[],plates=new Set(),pours=new Set();
-  const available=[...rows.values()].filter(r=>r.minStars<=s.l&&r.needs.every(id=>s.ids.includes(id)));
-  function seat(table,row,follow=false){
-   const course=courseOf(row);
-   plan.push({table,code:row.code,course,follow});
-   plates.add(dishOf(row));pours.add(wineOf(row));
-   left[course]--
-  }
-  if(guest||call)tiers.splice(tiers.indexOf(Math.min(2,s.l)),1);
-  if(guest)seat(guest.table,lookup(guest.code));
-  function order(table,course,follow=false){
-   const tier=tiers.pop();
-   const pool=available.filter(r=>r.tier===tier&&courseOf(r)===course&&!plates.has(dishOf(r)));
-   const fresh=pool.filter(r=>!pours.has(wineOf(r)));
-   seat(table,pick(leastSeen(fresh.length?fresh:pool)),follow)
-  }
-  if(f.visit)order(f.visit.table,2,true);
-  const slots=f.arrivals.filter(a=>a.willAsk&&a.i+1!==guest?.table&&a.i+1!==call?.table);
-  // Give the first unreserved table an appetizer to get service moving.
-  order(slots.shift().i+1,0);
-  const remaining=mix(left.flatMap((n,i)=>Array(n).fill(i)));
-  slots.forEach((a,i)=>order(a.i+1,remaining[i]));
-  f.pairing=plan.sort((a,b)=>a.course-b.course)
- }
- function menu(){
-  const result=courses.map(()=>[]);
-  for(const {course,code} of current()){
-   const row=lookup(code);
-   result[course].push([dishOf(row),row.needs])
-  }
-  return result
- }
- // If the first party leaves, the spare reservation takes its dessert.
- // With no spare, the existing follow-up logic can use any diner's last
- // course. On two-visit nights the kitchen plates a single dessert.
- function assignment(p){
-  const plan=current();
-  return (!p.served&&plan.find(v=>v.table===p.i+1&&!v.follow))||plan.find(v=>v.follow)
- }
- function planMeal(p){
-  p.course=-1;p.requestCourse=-1;
-  if(!p.willAsk)return;
-  if(bottleCalls.active(p)){
-   p.requestCourse=1;p.requestDish=pick(menu()[1])[0];return
-  }
-  const v=assignment(p);
-  p.requestCourse=v.course;p.requestDish=dishOf(lookup(v.code))
- }
- function item(p){
-  const call=bottleCalls.active(p);
-  if(call)return call;
-  const v=assignment(p),row=lookup(v.code),guest=celebrations.activeParty(p);
-  return guest?celebrations.question(row,guest.kind,guest.regular):row
- }
- // A short kitchen note drawn from the actual menu, with no wine named.
- const passNotes={
-  'Chili shrimp':'For the shrimp, find out if they like the heat or want to cool it down.',
-  'Fried calamari':'Chef’s frying the calamari to order. Think about the crunch as well as the squid.',
-  'Pâté on toast':'The pâté is rich. Think about what would refresh the palate between bites.',
-  'Goat cheese salad':'Taste the dressing before you pick a wine for the goat cheese.',
-  'Salmon blini':'With the blini, weigh the salt of the salmon against the richness of the cream.',
-  'Brown butter scallop':'Chef’s browning the butter for the scallops. That changes what I’d pour.',
-  'Thai green curry':'Watch the heat in the curry. The coconut milk only softens it so much.',
-  'Charred peppers':'The peppers still taste green under that char. Keep both flavors in mind.',
-  'Steak with chimichurri':'For the steak, take the garlic and herbs into account before you open a bottle.',
-  'Lobster with drawn butter':'The lobster is delicate. Find out how much butter they’re using.',
-  'Sole meunière':'The sole comes with brown butter and plenty of lemon. Make room for both.',
-  'Guinea hen with morels':'The morels are earthy, but the hen is delicate. Keep an eye on the weight of the wine.',
-  'Venison with juniper':'Taste the juniper sauce with the venison. It’s the strongest flavor on the plate.',
-  'Crème brûlée':'Remember the caramel crust on the custard when you get to dessert.',
-  'Pecan pie':'Chef’s toasting the pecans. Think about that roasted flavor when you get to dessert.'
- };
- function briefing(covers,booking){
-  const plan=current(),n=plan.length;
-  const notes=plan.map(v=>passNotes[dishOf(lookup(v.code))]).filter(Boolean);
-  const focus=notes.length?notes[s.night%notes.length]:['','Start with the guest’s taste. Then match the weight of the dish.',
-   'Start with the sauce. Is it the richest, sharpest or sweetest thing on the plate?',
-   'Listen for the detail that settles it. A charred edge or a splash of vinegar can change the wine.'][s.l];
-  return '<h3>Wine Pairing Dinner</h3><p>“We’ve got '+covers+' covers and '+n+' pairings tonight.'+booking+
-   (bottleCalls.ticket()?' Leave time for one other table request.':'')+' '+focus+'”</p>'+
-   '<div class="pairCourses">'+menu().map((group,i)=>'<div>'+dishIcon(group[0][0])+
-    '<b>'+group.length+'</b><span>'+courses[i]+(group.length>1?'s':'')+'</span></div>').join('')+'</div>'
- }
- function report(){
-  const plan=current();
-  if(!plan)return;
-  const journal=s.log.filter(o=>o.night===s.night&&o.dish);
-  // If the first visit expired and no other table remained to take the
-  // follow-up, the guest never requested dessert. Exclude that unscored seat.
-  return plan.filter(v=>!v.follow||s.floor.closedAt==null).map(v=>{
-   const o=journal.find(o=>o.code===v.code);
-   if(!o||o.expired)return {code:v.code,result:'timeout'};
-   if(o.good)return {code:v.code,result:'right'};
-   // Keep the actual reply, including a VIP's service instructions.
-   return {code:v.code,result:'wrong',choice:o.choice,occasion:o.occasion}
-  })
- }
- function review(r){
-  if(!r.pairing)return '';
-  const hits=group=>group.filter(v=>v.result==='right').length;
-  const n=hits(r.pairing);
-  return '<details class="pairRecap"><summary>Wine Pairing Dinner · '+n+'/'+r.pairing.length+'</summary>'+
-   courses.map((label,i)=>{
-    const group=r.pairing.filter(v=>courseOf(lookup(v.code))===i);
-    if(!group.length)return '';
-    return '<h4>'+label+(group.length>1?'s':'')+' · '+hits(group)+'/'+group.length+'</h4>'+group.map(v=>{
-     const base=lookup(v.code),ok=v.result==='right',out=v.result==='timeout';
-     const row=v.occasion==='vip'||v.occasion==='collector'?celebrations.question(base,v.occasion):base;
-     return '<div class="pairResult">'+dishIcon(dishOf(row))+'<div><b>'+dishOf(row)+'</b><span>'+
-      (out?'Timed out':ok?row.a:'You chose '+subjectLabel(v.choice))+'</span></div>'+
-      '<strong class="'+(ok?'mint':'coral')+'">'+(ok?'✓':out?'–':'×')+'</strong></div>'+
-      (v.result==='wrong'?'<p><b>Best match · '+row.a+'</b>'+row.why+'</p>':'')
-    }).join('')
-   }).join('')+'</details>'
- }
- return {rows,current,book,menu,planMeal,item,glass,briefing,report,review}
-})();
-;
+// Discovery keeps guest advice throughout the dinner, including its live pairing.
+const pairingNight={
+ rows:new Map(),current:()=>s.floor?.discovery,book:f=>{f.discovery={length:shiftSize()}},
+ menu:()=>dinnerMenu(),briefing:(covers,booking)=>'<h3>Wine Discovery Dinner</h3><p>Help guests choose a wine. Match one glass to the speaker’s plate. '+booking+'</p>',
+ report:()=>s.log.filter(o=>o.night===s.night).map(o=>({code:o.code,good:o.good})),review:()=>''
+};
 /* private-event.js */
 // A single booking takes the dining room. The reservation draw has already
 // chosen any featured diner or service call before the host takes over.
 const privateEvent=(()=>{
  const pay=10;
  const current=(f=s.floor)=>starredService()&&f?.night===s.night&&f.level===s.l?f.privateEvent:null;
- const titles=['Champagne reception','Dinner wines','Host’s toast'];
+ const titles=phoneBank.rules.host.map(row=>row[0]);
  const buttons=['Seat the room','Send entrées','Send dessert'];
- // These are this restaurant's event prices. Each entry is a whole bottle.
- // Eight small banquet pours per bottle. A fresh allocation is kept sealed
- // for the speech. Sparkling apple juice is included in the room charge.
- const fizz={
-  'Champagne Brut':90,'Cuvée Rosé':130,'Demi-Sec':105,'Blanc de Blancs':150,
-  'Blanc de Noirs':140,'Extra Brut':115,'Brut Nature':125,'Extra Dry':95,
-  'Vintage Champagne':210,'La Grande Dame':275,'Bollinger R.D.':320
- };
- // House shorthand only where the label needs a regional distinction.
- const cellarRate={
-  0:[70],1:[76],2:[168],3:[105],5:[72,'Sonoma Chardonnay'],7:[68,'Vouvray Demi-Sec'],
-  8:[66,'Alsace Gewürztraminer'],9:[48,'Pinot Grigio'],11:[60,'Mosel Riesling'],
-  12:[74,'Rheingau Spätlese'],13:[84,'Sancerre'],14:[90],15:[56,'Marlborough Sauvignon Blanc'],
-  18:[72,'Chinon'],20:[98],22:[135,'Napa Cabernet'],24:[88,'Paso Robles Cabernet'],
-  25:[52],26:[138],28:[65],29:[182],32:[68,'Sonoma Merlot'],33:[165],34:[146],
-  35:[175],38:[74,'Central Coast Pinot Noir'],39:[96,'Willamette Pinot Noir'],
-  41:[78],42:[185],43:[116],48:[90],49:[134]
- };
- const label=id=>cellarRate[id][1]||cellar[id].label.split(', ')[0];
- // name, host, appearance, theme, total wine allowance, dinner reserve,
- // number of white bottles, and three decisions. Option zero is the key.
- const bookings={
-  orchard:{
-   level:1,name:'The Park wedding',host:'Mina',look:12,kind:'wedding',budget:920,reserve:230,white:2,
-   welcome:['We’d like a classic dry Champagne for both rounds. Could you leave enough for the dinner wines?',
-    ['Champagne Brut','Demi-Sec','Vintage Champagne'],
-    'Brut keeps the welcome dry. The vintage bottle would eat into the dinner money.'],
-   dinner:['Could we have a light Italian white and a soft, fruity red?',
-    [[9,25],[5,32],[9,22]],
-    'Pinot Grigio keeps the white light and Italian. Beaujolais gives the red drinkers a gentle, fruity glass.'],
-   toast:['My sister is giving the toast. Can you signal when everyone’s ready?',
-    ['Check every glass, then give her a nod','Cue her as the first tray goes out','Ask her to start as soon as she’s served'],
-    'Get every table ready, including the guests having apple juice. One signal lets the speaker start with the whole room.']
-  },
-  studio:{
-   level:1,name:'Studio team dinner',host:'Daniel',look:17,kind:'company',budget:980,reserve:270,white:1,
-   welcome:['We’d like a very dry Champagne with a brisk citrus finish. We’ll use it again for the toast.',
-    ['Extra Brut','Extra Dry','Vintage Champagne'],
-    'Extra Brut is drier than Extra Dry. This house pour also has the citrus finish Daniel wanted.'],
-   dinner:['We’d like an oaky white and a big, dark red from Argentina.',
-    [[5,28],[9,28],[5,22]],
-    'The Sonoma Chardonnay brings toast and body. The Mendoza Malbec fills the request for a bold Argentine red.'],
-   toast:['Our director’s on a call. Can we wait for her to raise a glass?',
-    ['Keep the bottles cold and sealed until she returns','Fill the glasses now and wait at the tables','Have the team toast without her'],
-    'Keeping the bottles sealed preserves the bubbles. Check with the director before sending the trays.']
-  },
-  reunion:{
-   level:1,name:'The Rivera reunion',host:'Elena',look:9,kind:'party',budget:1060,reserve:250,white:2,
-   welcome:['My cousins still talk about the pink Champagne at our last reunion. Could we have that again?',
-    ['Cuvée Rosé','Champagne Brut','Blanc de Blancs'],
-    'The rosé is the pink Champagne. The same wine is booked for the reception and the family toast.'],
-   dinner:['Could we have a slightly sweet white and a light, fruity red?',
-    [[11,25],[9,25],[11,24]],
-    'The Mosel Riesling has a little sweetness. Beaujolais is lighter and softer than Cabernet.'],
-   toast:['Two cousins are having apple juice. Can we all raise a glass together?',
-    ['Send labeled trays together and check seats','Bring the juice after the speech','Let guests pick from one mixed tray'],
-    'Mark the trays for staff, keep the drinks separate and serve everyone before the speech.']
-  },
-  garden:{
-   level:2,name:'The Chen wedding',host:'Jess',look:21,kind:'wedding',budget:1620,reserve:400,white:2,
-   welcome:['We remember a white Champagne made only from Chardonnay. Which one fits our reception allowance?',
-    ['Blanc de Blancs','Blanc de Noirs','Vintage Champagne'],
-    'Our Blanc de Blancs is all Chardonnay. The Blanc de Noirs is a white wine made from dark grapes.'],
-   dinner:['A crisp, herbal Loire white and a Bordeaux with a touch of cedar, please.',
-    [[13,20],[1,20],[13,29]],
-    'Sancerre brings the herbs and bright acidity. Our Cabernet-led Haut-Médoc has the cedar note and fits the budget.'],
-   toast:['Half the family’s out taking photos. Can we have everyone here for Dad’s toast?',
-    ['Check when photos end and hold the pour','Set out full flutes at the empty seats','Start now and let them join halfway'],
-    'Align the pour with the photographer’s return time. Serve the whole party together before cueing Dad.']
-  },
-  launch:{
-   level:2,name:'Design studio launch',host:'Julian',look:23,kind:'company',budget:1480,reserve:440,white:3,
-   welcome:['Our designer wants Champagne with no sugar added at dosage. Which bottle can we book for both pours?',
-    ['Brut Nature','Extra Brut','Extra Dry'],
-    'Brut Nature specifies no added sugar at dosage. Extra Brut alone doesn’t guarantee that.'],
-   dinner:['I promised the team Burgundy. A lean white and a silky red, please.',
-    [[1,35],[2,35],[1,39]],
-    'Chablis keeps the white lean. Volnay gives the silky Pinot Noir they want from Burgundy. Meursault would exceed the allowance.'],
-   toast:['We’ll dim the lights for a short film, then I’ll speak. I don’t want servers in front of the screen.',
-    ['Finish pouring and clear the aisles before the film','Send the trays down the aisles during the film','Start pouring as the speech begins'],
-    'Guests can watch the film without interruption and raise their glasses as soon as Julian stands.']
-  },
-  retirement:{
-   level:2,name:'A retirement dinner',host:'Nora',look:16,kind:'party',budget:1480,reserve:350,white:1,
-   welcome:['My mother wants white Champagne from dark grapes. Can you do that for the welcome and the toast?',
-    ['Blanc de Noirs','Cuvée Rosé','Blanc de Blancs'],
-    'Blanc de Noirs gives a white Champagne from dark grapes. Our house bottling uses Pinot Noir and Meunier.'],
-   dinner:['Could we go Spanish? A saline white and a red with cherry and vanilla.',
-    [[0,48],[0,49],[1,48]],
-    'Albariño from Rías Baixas has a saline edge. Our Rioja Reserva brings cherry and vanilla and keeps the order in budget.'],
-   toast:['Mum’s thanking each table before her toast. Can we keep things quiet?',
-    ['Send the team together when she’s back','Follow her around with an open bottle','Toast each table as she arrives'],
-    'Let her finish the visits. One coordinated pour near the speech keeps the room quiet and the wine fresh.']
-  },
-  terrace:{
-   level:3,name:'The Bellini wedding',host:'Marco',look:4,kind:'wedding',budget:2810,reserve:660,white:3,
-   welcome:['We’d love a Brut Champagne from a single harvest. Which one leaves the money we promised for dinner?',
-    ['Vintage Champagne','Champagne Brut','La Grande Dame'],
-    'Our vintage Brut comes from one harvest. La Grande Dame also carries a vintage, but its price cuts into the dinner reserve.'],
-   dinner:['I’d love a toasty white Burgundy and a Nebbiolo from near Neive.',
-    [[3,34],[2,34],[3,33]],
-    'Our Pouilly-Fuissé has a toasty finish and fits the budget. Neive is in Barbaresco, northeast of Alba.'],
-   toast:['The best man has a surprise. He’ll signal as the last entrée plates come off.',
-    ['Wait out of sight, then pour on his cue','Hand him the mic during the main course','Announce the speaker as you pour'],
-    'Brief the team away from the tables. A silent cue preserves the surprise and keeps clearing out of the speech.']
-  },
-  awards:{
-   level:3,name:'Architecture awards',host:'Leah',look:26,kind:'company',budget:3970,reserve:740,white:2,
-   welcome:['I’d like a vintage Champagne with extended lees aging and an Extra Brut finish. What would you reserve?',
-    ['Bollinger R.D.','Extra Brut','La Grande Dame'],
-    'Bollinger R.D. spends extended time on its lees and is released as Extra Brut. The other choices each miss part of the brief.'],
-   dinner:['A creamy, nutty white and a peppery northern Rhône red, please.',
-    [[2,43],[2,42],[3,26]],
-    'Meursault supplies the cream and toasted nuts. Saint-Joseph brings pepper and olive. Côte-Rôtie would put us over budget.'],
-   toast:['We’re filming the awards announcement. Can you keep the aisle clear?',
-    ['Cue the camera once all trays are back','Start filming once the head table is set','Pour in the back during the announcement'],
-    'Two teams can serve the room together. Give the camera operator one clear signal once all servers are out of the shot.']
-  },
-  benefit:{
-   level:3,name:'The gallery benefit',host:'Alex',look:15,kind:'party',budget:2050,reserve:600,white:2,
-   welcome:['I’d like the same pink Champagne on arrival and after dinner. How do we keep both pours within the allowance?',
-    ['Cuvée Rosé','Blanc de Noirs','La Grande Dame'],
-    'The rosé covers both pours. Blanc de Noirs is made from dark fruit but is white in the glass.'],
-   dinner:['A flinty Loire white and a Spanish red with leather and dried strawberry?',
-    [[14,49],[13,48],[14,48]],
-    'Our Pouilly-Fumé has flint and grapefruit. The Rioja Gran Reserva brings the more developed leather and dried fruit.'],
-   toast:['Our patron by the window just switched to apple juice. Can you be discreet?',
-    ['Alert the server and check the new glass','Leave both glasses at the seat','Call out the change across the room'],
-    'Update the seat assignment privately and check the replacement. The team can still send all the trays on one cue.']
-  }
- };
+
+ const bookings={"orchard":{"level":1,"name":"The Park wedding","host":"Mina","look":12,"kind":"wedding"},"studio":{"level":1,"name":"Studio team dinner","host":"Daniel","look":17,"kind":"company"},"reunion":{"level":1,"name":"The Rivera reunion","host":"Elena","look":9,"kind":"party"},"garden":{"level":2,"name":"The Chen wedding","host":"Jess","look":21,"kind":"wedding"},"launch":{"level":2,"name":"Design studio launch","host":"Julian","look":23,"kind":"company"},"retirement":{"level":2,"name":"A retirement dinner","host":"Nora","look":16,"kind":"party"},"terrace":{"level":3,"name":"The Bellini wedding","host":"Marco","look":4,"kind":"wedding"},"awards":{"level":3,"name":"Architecture awards","host":"Leah","look":26,"kind":"company"},"benefit":{"level":3,"name":"The gallery benefit","host":"Alex","look":15,"kind":"party"}};
  const contract=a=>bookings[a.id];
- const allowance=(a,i)=>i?contract(a).budget-total(a,0,0):contract(a).budget-contract(a).reserve;
- const row=(a,i)=>contract(a)[['welcome','dinner','toast'][i]];
- function hostReport(a,i){return {code:'HOST-'+a.id+'-'+i,q:row(a,i)[0],options:[0,1,2].map(k=>option(a,i,k)),a:option(a,i,0),why:row(a,i)[2]}}
- function total(a,i,j){
-  const option=row(a,i)[1][j],w=contract(a).white;
-  if(i===0)return fizz[option]*2*a.batch;
-  if(i===1)return cellarRate[option[0]][0]*w+cellarRate[option[1]][0]*(a.batch-w);
-  return 0
- }
- function option(a,i,j){
-  const v=row(a,i)[1][j];
-  return i===1?v.map(label).join(' + '):v
- }
+ const item=(a,i)=>byCode.get(a.steps[i].id);
+ const row=(a,i)=>[item(a,i).q,item(a,i).options,item(a,i).why];
+ const option=(a,i,j)=>item(a,i).options[j];
  function book(f){
   const recent=s.record.reports.filter(r=>r.level===s.l&&r.privateEvent).slice(0,2).map(r=>r.privateEvent.id);
   const id=pick(Object.keys(bookings).filter(key=>bookings[key].level===s.l&&!recent.includes(key)));
   const covers=tables.reduce((n,t)=>n+t.chairs.length,0);
   f.privateEvent={id,covers,batch:Math.floor(covers/8),round:0,ready:true,
-   steps:titles.map(()=>({order:mix([0,1,2])}))};
-  // Keep one ordinary pairing, including the exact plate reserved for a
-  // featured guest. Distribute all other requests across the three courses.
-  const guest=f.celebration||f.visit,ticket=bottleCalls.ticket(f);
+
+   steps:extraRequests(f,true)};
   const slots=f.arrivals.filter(v=>v.willAsk);
-  const first=guest?slots.find(v=>v.i+1===guest.table):slots.find(v=>v.i+1!==ticket?.table);
-  const plate=guest?byCode.get(guest.code):pick(leastSeen(tonightPairs(s.ids)));
-  const [course,name]=plate.dish.split(' · ');
-  first.eventDish=name;first.eventCourse=courses.indexOf(course);
-  const loads=[0,0,0];loads[first.eventCourse]++;
-  for(const slot of slots){
-   if(first===slot)continue;
-   const min=Math.min(...loads);
-   slot.eventCourse=pick([0,1,2].filter(i=>loads[i]===min));
-   loads[slot.eventCourse]++
-  }
+  slots.forEach((v,i)=>v.eventCourse=i%3)
  }
  // The entire group takes its seats together after the reception.
  function seat(f){
@@ -1676,10 +1036,9 @@ const privateEvent=(()=>{
  }
  const earned=step=>step.choice===0?pay:0;
  const bonus=a=>a.steps.reduce((n,step)=>n+earned(step),0);
- const spent=a=>a.steps.reduce((n,step,i)=>n+(step.choice==null?0:total(a,i,0)),0);
  function report(){
   const a=current();if(!a)return;
-  return {id:a.id,covers:a.covers,batch:a.batch,steps:a.steps.map(({choice})=>({choice})),bonus:bonus(a)}
+  return {id:a.id,covers:a.covers,batch:a.batch,steps:a.steps.map(({choice,id})=>({choice,id})),bonus:bonus(a)}
  }
 
  function icon(){
@@ -1688,26 +1047,15 @@ const privateEvent=(()=>{
    '<path fill="#ffa941" d="M4 8h3v1h3v2H8v1H6v-2H4zm18 0h-3v1h-3v2h2v1h2v-2h2z"/>'+
    '<path fill="#ffcf55" d="M12 0h2v4h-2zM8 2h2v2h2v2h-2V4H8zm8 0h2v2h-2v2h-2V4h2z"/></svg>'
  }
+
  function program(a,review=false){
-  const b=contract(a),pours=a.batch*8,juice=a.covers-pours;
-  const details=[pours+' Champagne · '+juice+' apple juice',b.white+' white · '+(a.batch-b.white)+' red',
-   'Before dessert · '+a.batch+' bottles held'];
-  const bill=spent(a);
-  return '<div class="eventBudget">'+icon()+'<b>'+b.name+'</b><span>'+a.covers+' guests</span></div>'+
-   '<ol class="eventOrder">'+a.steps.map((v,i)=>{
-    const done=v.choice!=null,right=!!earned(v);
-    const tag=done?(right?'+$'+pay:'Adjusted'):review?'Missed':(a.round===i&&!s.briefing?'Next':'');
-    const result=done?option(a,i,0)+(i<2?' · '+cash(total(a,i,0)):''):details[i];
-    return '<li><span class="eventNo">'+(i+1)+'</span><div><b>'+titles[i]+'</b><small>'+result+'</small></div>'+
-     '<strong class="'+(done?(right?'mint':'coral'):'')+'">'+tag+'</strong>'+
-     (review&&done&&!right?'<p>You chose '+option(a,i,v.choice)+'. '+row(a,i)[2]+'</p>':'')+'</li>'
-   }).join('')+'</ol><div class="eventTotal"><b>'+(bill?'Wine bill':'Wine budget')+'</b><span>'+
-   (bill?cash(bill)+' of ':'')+cash(b.budget)+'</span></div>'
+  return '<div class="sheet"><b>'+contract(a).name+'</b> · '+a.covers+' guests'+a.steps.map((v,i)=>'<p>'+titles[i]+(v.choice==null?'':v.choice===0?' · Correct':' · Missed')+(review&&item(a,i)?'<br>'+item(a,i).why:'')+'</p>').join('')+'</div>'
  }
+ const brief=()=> 'The host is ready for your advice.';
  function briefing(covers,booking){
   const a=current(),b=contract(a);
   return '<h3>Private Event</h3><p>“'+b.host+' booked the whole room.'+booking+
-   ' Serve all '+covers+' guests together. Check in with '+b.host+' before each course. I’ll hold dessert for the toast.”</p>'+
+   ' Serve all '+covers+' guests together. Check in with '+b.host+' before each course. I’ll wait for your last check-in before dessert.”</p>'+
    program(a)+'<p class="eventTip">Earn '+cash(pay)+' for each decision you get right.</p>'
  }
  function notes(){
@@ -1719,12 +1067,6 @@ const privateEvent=(()=>{
  function review(r){
   const a=r.privateEvent;
   return a?'<details class="planDebrief eventReview"><summary>Private Event · '+contract(a).name+'</summary>'+program(a,true)+'</details>':''
- }
- function brief(a,i){
-  const b=contract(a);
-  if(i===0)return a.batch+' bottles now + '+a.batch+' for the toast · '+cash(allowance(a,0))+' limit';
-  if(i===1)return b.white+' white + '+(a.batch-b.white)+' red · '+cash(allowance(a,1))+' left';
-  return a.batch*8+' Champagne · '+(a.covers-a.batch*8)+' apple juice'
  }
  function show(){
   if(!pending())return false;
@@ -1743,25 +1085,19 @@ const privateEvent=(()=>{
   banquetArt.scene(b,i,v.choice);
   if(v.choice==null)Studio.start(v);
   if(v.choice!=null){
-   const good=!!earned(v),over=total(a,i,v.choice)-allowance(a,i);
-   const why=(over>0?'That order was '+cash(over)+' over the limit. ':'')+row(a,i)[2];
-   panel.innerHTML='<div class="stationResult" role="status"><strong class="'+(good?'mint':'coral')+'">'+
-    (good?'Host approved · +'+cash(pay):'Manager’s correction')+'</strong><p>'+option(a,i,0)+'</p><div>'+why+'</div>'+
-    '<div class="eventTotal"><b>'+(i===0?'Dinner budget':'Wine bill')+'</b><span>'+
-    (i===0?cash(b.budget-spent(a)):cash(spent(a))+' of '+cash(b.budget))+'</span></div></div>';
-   QuestionFeedback.mount(panel,hostReport(a,i),'Private event',titles[i]);
+
+   const good=!!earned(v);
+   panel.innerHTML='<div class="stationResult" role="status"><strong>'+(good?'Host approved · +'+cash(pay):'Manager’s correction')+'</strong><p>'+option(a,i,0)+'</p><div>'+item(a,i).why+'</div></div>';
+   QuestionFeedback.mount(panel,item(a,i),'Private event',titles[i]);
    $('serviceClock').hidden=true;$('sendCourse').hidden=false;$('sendCourse').focus({preventScroll:true});return
   }
-  const cue=i===0?'Choose the Champagne':i===1?'Choose both wines':'Before dessert';
-  panel.innerHTML='<div class="hostCue">'+cue+(i<2?'<span>Order total</span>':'')+'</div>'+
-   '<div class="stationChoices">'+v.order.map((k,j)=>'<button onclick="privateEvent.choose('+j+')"><b>'+'ABC'[j]+'</b><span>'+
-    option(a,i,k)+'</span>'+(i<2?'<strong>'+cash(total(a,i,k))+'</strong>':'')+'</button>').join('')+'</div>'
+  panel.innerHTML='<div class="stationChoices">'+v.order.map((k,j)=>'<button onclick="privateEvent.choose('+j+')"><b>'+'ABCD'[j]+'</b><span>'+option(a,i,k)+'</span></button>').join('')+'</div>'
  }
  function choose(j){
-  if(!pending()||!box.open||box.dataset.page!=='banquet'||!Number.isInteger(j)||j<0||j>2)return;
+  if(!pending()||!box.open||box.dataset.page!=='banquet'||!Number.isInteger(j)||j<0||j>3)return;
   const a=current(),v=a.steps[a.round];
   if(v.choice!=null)return;
-  if(Studio.enabled)Studio.record(hostReport(a,a.round),'Private event',v.order[j]===0?'correct':'incorrect',option(a,a.round,v.order[j]),v);
+  if(Studio.enabled)Studio.record(item(a,a.round),'Private event',v.order[j]===0?'correct':'incorrect',option(a,a.round,v.order[j]),v);
   v.choice=v.order[j];save();piano.answer(v.choice===0);paint(a)
  }
  function next(){
@@ -1773,7 +1109,7 @@ const privateEvent=(()=>{
   closeBox();active=true;save();serviceHint()
  }
  return {current,book,meal,held,check,pending,summary,report,icon,briefing,notes,receipt,review,show,choose,next,
-  pay,bookings,contract,fizz,allowance,total,spent}
+  pay,bookings,contract}
 })();
 ;
 /* banquet-art.js */
@@ -1849,7 +1185,7 @@ const banquetArt=(()=>{
   const canvas=$('hostScene');
   if(!canvas?.getContext)return;
   const still=document.body.classList.contains('still')||matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const token={},start=performance.now(),c=colors[b.kind],rose=b.welcome[1][0]==='Cuvée Rosé';
+  const token={},start=performance.now(),c=colors[b.kind],rose=b.kind==='wedding';
   canvas.frameToken=token;
   function draw(now){
    if(!canvas.isConnected||token!==canvas.frameToken)return;
@@ -1909,341 +1245,32 @@ const banquetArt=(()=>{
  return {meeting,center,scene}
 })();
 ;
-/* regional-cards.js */
-// House menus for Regional Wine Night. Names match the Atlas. Numeric
-// references are cellar IDs. Each named pour refers to this game's bottling.
-// Keyed choices are first here, shuffled once when the guest is served.
-// Ordinary bank codes are hand-picked. A region in a distractor isn't a match.
-const regionalCards={
- 'Bordeaux':{
-  geography:'i61 m64 m65 m66 m67 m69 m70 h22 h23 h25 m438',
-  map:['We’re in Bordeaux. Which Left Bank wine district starts just south of the city?','Graves|Pomerol|Saint-Émilion|Haut-Médoc','Graves stretches south from Bordeaux. The Médoc lies to the north, while Pomerol and Saint-Émilion are across the rivers.'],
-  country:'France',wines:[20,21,29,30],focus:'Compare the two banks. Ask whether they like a firm grip or a softer finish.',
-  menu:[['Pâté on toast','Wellfleet oysters'],['Rack of lamb','Beef with shallot jus'],['Poached pears','Chocolate cake']],
-  // Keep introductory material separate from Certified estate questions.
-  bank:'i61 i62 i63 m57 m58 m59 m60 m64 m65 m66 m67 m69 m70 h22 h23 h24 h25 m438 m439 h1 h2 h17 h18 h19 h20 h21 h202 h203 h205 h206 h207 h262 h343 h346 h349',
-  easy:[
-   ['We’d love to visit the vineyards of Bordeaux. Which country should we plan a trip to?','France|Italy|Spain|Portugal','Bordeaux is in France. Its red wines are often blends.'],
-   ['This young Bordeaux leaves my gums feeling dry. What causes that?','Tannin|Acidity|Sugar|Alcohol','Tannin gives red wine that drying grip. Acidity makes your mouth water.'],
-   ['The label calls this Bordeaux a blend. What does that mean?','The winemaker combined different batches|The grapes all came from one vineyard|The wine spent time in oak|The grapes were picked late','A winemaker can blend different grapes or batches of wine. Cabernet Sauvignon and Merlot are a familiar example.'],
-   ['What gives my red Bordeaux most of its color?','Grape skins|Grape seeds|Oak barrels|Vine stems','The juice picks up color as it sits with the dark grape skins.'],
-   ['I like a red that feels rich and has a good grip on the gums. Which style fits?','Full-bodied with firm tannins|Full-bodied with soft tannins|Light-bodied with firm tannins|Light-bodied with soft tannins','Full body gives a wine weight in your mouth. Firm tannins give you that grip on your gums.']
-  ],
-  pours:[
-   [1,'I like Merlot. Which of your Bordeaux reds has ripe plum and cocoa?','Pomerol|Haut-Médoc|Graves Rouge|Saint-Émilion','Our Pomerol is soft and plummy with a cocoa note. The Saint-Émilion has more black cherry and herbs.',29],
-   [1,'A friend loved one of your reds with tobacco and toasted wood on the nose. Which one was it?','Graves Rouge|Saint-Émilion|Haut-Médoc|Pomerol','The Graves has cassis, tobacco and toast. Our other Left Bank red leans toward cedar and pencil shavings.',21],
-   [2,'Which flight starts with dried herbs on the Right Bank and finishes with cedar and pencil shavings on the Left?','Saint-Émilion then Haut-Médoc|Pomerol then Graves|Haut-Médoc then Saint-Émilion|Saint-Émilion then Pomerol','Our Saint-Émilion has dried herbs. Across the estuary, the Haut-Médoc has a cedary pencil-box aroma.'],
-   [2,'We’d like to save the last glass of this old Médoc for later. How would you keep it clear of sediment?','Let it settle upright and decant slowly|Pour the first glasses and stand it up again|Decant twice to soften the tannin|Give it a quick pour through a cork sieve','Let the sediment settle. Use a light at the shoulder and stop pouring as the sediment approaches the neck.']
-  ],
-  pairs:[
-   [1,'Rack of lamb',20,'I’d like a firm red with cedar and blackcurrant for the lamb.','I like some grip with the fat on this lamb. Which Left Bank red has that pencil-box aroma?','Haut-Médoc|Pomerol|Saint-Émilion|Graves Rouge','The tannin stands up to the lamb. The cedar and blackcurrant point to our Haut-Médoc.'],
-   [1,'Beef with shallot jus',29,'Could we have a softer red with plum and cocoa for the beef?','My jus is silky. I’d like a Merlot-led red that echoes that texture, with plum and cocoa.','Pomerol|Saint-Émilion|Haut-Médoc|Graves Rouge','Pomerol has the soft texture and cocoa note. Our Saint-Émilion also has plum but finishes on dried herbs.']
-  ]
- },
- 'Burgundy':{
-  geography:'m77 m78 m79 m80 h31 h32',
-  map:['We’re starting in Chablis and heading south. Which of these places is in the Mâconnais?','Pouilly-Fuissé|Meursault|Volnay|Chablis','Pouilly-Fuissé is near Mâcon in southern Burgundy. Meursault and Volnay are farther north in the Côte de Beaune.'],
-  country:'France',wines:[1,2,3,35],focus:'Pour the whites side by side. Find out how much richness the table wants.',
-  menu:[['Wellfleet oysters','Mushroom tartlet'],['Lobster with drawn butter','Roast duck'],['Pear tart','Crème brûlée']],
-  bank:'i66 m74 m76 m77 m78 m79 m80 m82 h31 h32 h35 h212 h213 m441 m442 h3 h16 h28 h29 h208 h209 h210 h211 h214 h215 h259 h268 h274 h275',
-  easy:[
-   ['We’d love to visit Burgundy on our honeymoon. Which country should we fly to?','France|Italy|Germany|Spain','Burgundy is in France. On a French label you may see its French name, Bourgogne.'],
-   ['I’d like a light red Burgundy. Which of these is a red grape?','Pinot Noir|Chardonnay|Riesling|Sauvignon Blanc','Pinot Noir has dark skins and can make a light, silky red. The other three are white grapes.'],
-   ['This white Burgundy makes my mouth water. What am I noticing?','Acidity|Tannin|Alcohol|Sweetness','Acidity gives a wine its tart edge. Think of how your mouth waters when you bite into a lemon.'],
-   ['My Chardonnay smells of vanilla and toast. What might it have aged in?','Oak barrels|Stainless steel tanks|Glass bottles|Concrete tanks','Oak can give Chardonnay a toasted or vanilla scent. Steel, glass and concrete add little flavor.'],
-   ['One white Burgundy feels much creamier than the other. What am I comparing?','Body and texture|Color and depth|Aroma intensity|Length of finish','Body is the weight of the wine. Texture describes how it feels, from silky to creamy or even rough.']
-  ],
-  pours:[
-   [1,'I’d like a white Burgundy with ripe pear and toast and just a little richness. Which one fits?','Pouilly-Fuissé|Chablis|Meursault|Volnay','The Pouilly-Fuissé has ripe pear and light toast. The Meursault is creamier and the Chablis is leaner.',3],
-   [1,'What should I expect to smell in your Volnay as it opens up?','Cherry, violet and forest floor|Plum, cocoa and vanilla|Blackcurrant, cedar and mint|Blackberry, raisin and pepper','The Volnay on our list is a lighter Pinot Noir with red cherry, violets and earthy notes.',35],
-   [2,'How would you order our three Burgundian Chardonnays from north to south, ending in the Mâconnais?','Chablis, Meursault, Pouilly-Fuissé|Meursault, Chablis, Pouilly-Fuissé|Chablis, Pouilly-Fuissé, Meursault|Pouilly-Fuissé, Meursault, Chablis','Begin in Chablis. Meursault is in the Côte de Beaune, with Pouilly-Fuissé farther south in the Mâconnais.'],
-   [2,'The Meursault smells buttery and toasty. Which cellar process can soften acidity and give that butter note?','Malolactic conversion|Whole-bunch pressing|Stirring the lees|Aging in new oak','Malolactic conversion changes malic acid into softer lactic acid. It can also yield buttery diacetyl.']
-  ],
-  pairs:[
-   [0,'Wellfleet oysters',1,'For the oysters I’d like a lean, lemony white with very little oak.','I want the brine to linger. Which Chardonnay brings tart apple and a chalky edge without much toast?','Chablis|Meursault|Pouilly-Fuissé|Volnay','Our Chablis has enough acidity to lift the oysters and very little oak to cover their delicate brine.'],
-   [1,'Lobster with drawn butter',2,'I want a creamy white with toasted nuts to match this lobster.','The drawn butter is the richest part of my plate. Which white echoes it with a toasted hazelnut note?','Meursault|Pouilly-Fuissé|Chablis|Volnay','Our Meursault matches the weight of the butter. Toasted nuts set it apart from the pear in our Pouilly-Fuissé.']
-  ]
- },
- 'Tuscany':{
-  geography:'m129 m131 h62 m445',
-  map:['Which Tuscan wine region is closest to the Mediterranean coast?','Bolgheri|Chianti Classico|Montalcino|Montepulciano','Bolgheri sits near the Tuscan coast. The other three are inland.'],
-  country:'Italy',wines:[41,40],focus:'Ask about the sauce. The tomato and the slow braise need very different glasses.',
-  menu:[['Tomato bruschetta','Prosciutto and melon'],['Braised short ribs','Spaghetti Bolognese'],['Tiramisu','Fresh peaches']],
-  bank:'m124 m129 m131 m132 m137 m138 h62 h64 m445 h63 h219 h220 h221 h587 h590 h591 h592 h593 h596 h598 h599 h600 h601',
-  easy:[
-   ['We want to see the vineyards of Tuscany. Which country are we heading to?','Italy|Spain|France|Portugal','Tuscany is part of Italy. Sangiovese is a red grape you’ll encounter there.'],
-   ['I see “rosso” on this Tuscan label. What color wine should I expect?','Red|White|Pink|Amber','Rosso means red in Italian. Bianco means white.'],
-   ['I like the tart cherry flavor in this Tuscan red. What gives it that mouthwatering lift?','Bright acidity|High alcohol|Heavy oak flavors|Strong tannins','Acidity gives a wine its tart edge and makes your mouth water. Sangiovese often has that fresh cherry bite.'],
-   ['My Sangiovese smells of strawberries and sour cherries. Where do those aromas fit?','Red fruit|Black fruit|Tropical fruit|Citrus fruit','Strawberry and sour cherry are red fruit aromas. Blackberries and blackcurrants belong in the black fruit group.'],
-   ['The vintage on my Tuscan red is 2019. What happened that year?','The grapes were harvested|The wine was bottled|The wine went on sale|The vines were planted','The vintage tells you when the grapes were picked. The wine may have aged for years before it went on sale.']
-  ],
-  pours:[
-   [1,'I’d like the brighter of your Tuscan reds. Which one has sour cherry and a little oregano?','Chianti Classico|Brunello di Montalcino|Haut-Médoc|Beaujolais','Our Chianti Classico has tart cherry and oregano. Our Brunello has more weight and dried fruit.',41],
-   [1,'I like Sangiovese with some age. Which red on your list shows dried cherry and leather?','Brunello di Montalcino|Chianti Classico|Napa Cabernet|Haut-Médoc','Our Brunello shows dried cherry, herbs and leather. The Chianti Classico has a fresher cherry character.',40],
-   [2,'Which order lets me compare both house Sangioveses, saving the fuller one for last?','Chianti Classico, then Brunello|Brunello, then Chianti Classico|Brunello, then Napa Cabernet|Chianti Classico, then Haut-Médoc','Our Chianti Classico is the lighter start. The more powerful Brunello follows. The other two wines are Cabernet-led.'],
-   [2,'This mature Brunello has sediment and its perfume is fading fast. How would you serve the rest?','Separate the deposit gently and serve now|Allow an hour in a broad decanter|Pour it through a fine mesh into each glass|Decant twice to soften the tannins','Handle the mature wine gently. Remove sediment with minimal extra exposure to air to protect its fading aromas.']
-  ],
-  pairs:[
-   [0,'Tomato bruschetta',41,'For the bruschetta I’d love a bright red with tart cherry and herbs.','Which red can handle the acid in these tomatoes and echo the oregano without overpowering the toast?','Chianti Classico|Brunello di Montalcino|Napa Cabernet|Haut-Médoc','Bright acidity keeps the wine fresh beside the tomatoes. The oregano in our Chianti Classico echoes the herbs.'],
-   [1,'Braised short ribs',40,'I’d love a full red with dried cherry and leather for my short ribs.','The sauce has cooked down to a glaze. Which Sangiovese brings enough weight and a savory leather note?','Brunello di Montalcino|Chianti Classico|Haut-Médoc|Napa Cabernet','The more powerful Brunello stands up to the reduction. Its dried cherry and leather complement the slow braise.']
-  ]
- },
- 'Rioja':{
-  geography:'m145 h173 m446',
-  map:['We’ve booked a cellar tour in Haro. Which part of Rioja will we be in?','Rioja Alta|Rioja Oriental|Rioja Alavesa|Ribera del Duero','Haro is a wine town in Rioja Alta, in the west of the region.'],
-  country:'Spain',wines:[48,49],focus:'We’ve opened two reds side by side. Listen for fresh fruit, oak and signs of age.',
-  menu:[['Charred peppers','Mushroom tartlet'],['Lamb with rosemary','Duck confit'],['Orange almond cake','Poached pears']],
-  bank:'i83 i84 m144 m145 m149 h173 m446 h84 h226 h548 h550 h551 h552 h555 h556 h557 h558 h559',
-  easy:[
-   ['We’re hoping to visit Rioja this fall. Which country should we head to?','Spain|Portugal|Argentina|Chile','Rioja is in Spain. Tempranillo is a common grape in its red wines.'],
-   ['If I order a glass of Rioja tinto, what color wine will I get?','Red|White|Pink|Amber','Tinto means red on a Spanish wine label. Blanco means white.'],
-   ['My Rioja smells of vanilla. Where might that aroma come from?','Oak barrels|Stainless steel tanks|Glass bottles|Concrete tanks','Wine can pick up vanilla and spice aromas while it ages in oak.'],
-   ['My Rioja looks brick-colored at the rim. What can that suggest about a red?','It has some age|It has more tannin|It has more alcohol|It has more sugar','As red wine ages, its color often shifts toward brick or orange. The change is easiest to see at the rim.'],
-   ['There’s a little sediment in our Rioja. How can we keep it out of the glasses?','Stand the bottle up and let it settle|Roll the bottle just before pouring|Pour it all into a pitcher at once|Swirl between each pour','Standing the bottle upright lets the sediment settle at the bottom. Pour slowly and leave the deposit behind.']
-  ],
-  pours:[
-   [1,'Which of your Riojas has fresh red cherry, vanilla and a hint of dill?','Rioja Reserva|Rioja Gran Reserva|Chianti Classico|Napa Cabernet','The Reserva on this list shows cherry, vanilla and dill. The Gran Reserva shows more developed fruit.',48],
-   [1,'I’d like the more mature of your Riojas, with dried strawberry, leather and coconut. Which is it?','Rioja Gran Reserva|Rioja Reserva|Haut-Médoc|Chianti Classico','Our Gran Reserva has those developed strawberry and leather aromas. Our Reserva tastes more of fresh cherry.',49],
-   [2,'Both Riojas smell of oak. Which change points to fruit developing with age rather than a different barrel?','Fresh cherry to dried strawberry|Vanilla to coconut|Clove to toast|Dill to smoke','A shift from fresh to dried fruit suggests development. Vanilla, toast, dill and coconut can all come from oak.'],
-   [2,'Heading east along the Ebro through Rioja, which of today’s zones would I reach last?','Rioja Oriental|Rioja Alta|Rioja Alavesa|Ribera del Duero','The Ebro passes through Rioja Alta and along Alavesa before reaching the eastern zone, Rioja Oriental.']
-  ],
-  pairs:[
-   [1,'Lamb with rosemary',48,'I like fresh cherry and a touch of dill with rosemary lamb.','Which Rioja has a fresher fruit profile and an herbal oak note to pick up the rosemary on the lamb?','Rioja Reserva|Rioja Gran Reserva|Napa Cabernet|Haut-Médoc','Our Reserva has fresh cherry and a hint of dill that works with rosemary. Our Gran Reserva is more leathery.'],
-   [1,'Duck confit',49,'Could we have a mature red with dried strawberry for the confit?','With all that slow-cooked duck, I’d like a Rioja showing leather and dried fruit.','Rioja Gran Reserva|Rioja Reserva|Beaujolais|Chianti Classico','Our Gran Reserva has the leather and dried strawberry to match the savory depth of the confit.']
-  ]
- },
- 'Napa Valley':{
-  geography:'i12 m179 m190 h99',
-  map:['We’re heading up the valley from Napa. Which of these stops is farthest north?','Calistoga|Oakville|Rutherford|Yountville','Heading up the valley, you pass Yountville, Oakville and Rutherford before reaching Calistoga.'],
-  country:'United States',wines:[4,36,31,22,50],focus:'We’ve opened five wines. Ask if the guest wants bright fruit or a fuller, riper style.',
-  menu:[['Miso scallop','Tuna with sesame'],['Grilled ribeye','Roast chicken'],['Peach salad','Pecan pie']],
-  bank:'i12 m185 m179 m190 h100 h98 h99 h101 h231 h699 h700 h702 h704 h705 h707 h709 h710 h713 h715',
-  easy:[
-   ['We’re planning a trip to Napa Valley. Which country is it in?','United States|Canada|Chile|Australia','Napa Valley is in the United States. It’s especially well known for Cabernet Sauvignon.'],
-   ['I’d like to try a white wine from Napa. Which of these is a white grape?','Chardonnay|Cabernet Sauvignon|Merlot|Zinfandel','Chardonnay is a white grape. Even White Zinfandel starts with a dark-skinned grape.'],
-   ['I feel a little warmth as I swallow this Cabernet. What causes that?','Alcohol|Acidity|Tannin|Carbon dioxide','Alcohol can give you a warm feeling in your throat. Tannin gives you a dry feeling on your gums.'],
-   ['I smell tropical fruit in this ripe Chardonnay. Which fruit fits that description?','Pineapple|Green apple|Lemon|Peach','Pineapple is a tropical fruit. Green apple is a tree fruit, lemon is citrus and peach is a stone fruit.'],
-   ['I’d like to swirl my Cabernet. How much room should I leave in the glass?','Plenty of space above the wine|Just a finger below the rim|Enough space for one more sip|Almost none','A modest pour leaves room to swirl. It also lets the aromas collect in the bowl.']
-  ],
-  pours:[
-   [1,'I’m looking for a Napa red with blackberry, a hint of raisin and some pepper. Which would you bring?','Zinfandel|Merlot|Cabernet Sauvignon|Pinot Noir','Our Zinfandel has brambly blackberry, raisin and pepper. The Napa Merlot leans toward plum and mocha.',50],
-   [1,'I’d like a lighter Napa red with cranberry and spice. Which one fits?','Carneros Pinot Noir|Napa Merlot|Napa Zinfandel|Napa Cabernet','The Pinot from the Napa side of Carneros has tart red fruit and spice with less grip than the Cabernet.',36],
-   [1,'Heading north from the bay to Calistoga, how does Napa Valley’s climate usually change?','Warmer as you leave the bay|Cooler as the valley narrows|Foggier the farther inland you go|Windier as ocean breezes pick up','Fog and breezes cool the southern end. The northern valley generally gets warmer farther from San Pablo Bay.'],
-   [2,'We like vanilla in Napa reds. Which flight starts with soft plum and mocha, then gets firmer with blackcurrant?','Merlot then Cabernet Sauvignon|Cabernet Sauvignon then Merlot|Pinot Noir then Zinfandel|Zinfandel then Cabernet Sauvignon','Our Napa Merlot opens with ripe plum and mocha. The Cabernet follows with a firmer structure and blackcurrant.'],
-   [2,'Our Napa Chardonnay smells of vanilla and butter. Which cellar choices best explain that combination?','Oak and malolactic conversion|Oak and cold stabilization|Stainless steel and lees stirring|Skin contact and barrel fermentation','Toasted oak can give vanilla. Malolactic conversion can add buttery diacetyl and soften the acidity.']
-  ],
-  pairs:[
-   [1,'Grilled ribeye',22,'For the ribeye I’d like a firm red with blackcurrant and vanilla.','What would stand up to the marbling and echo the char, with cassis and vanilla?','Cabernet Sauvignon|Zinfandel|Merlot|Pinot Noir','The Napa Cabernet has grip for the marbling, cassis and a vanilla note from oak. The Zinfandel shows more raisin.'],
-   [1,'Roast chicken',4,'Can you match the golden skin on my chicken with a buttery white?','I like the buttery pan juices best. What would echo that richness with a tropical fruit note?','Napa Chardonnay|Sancerre Blanc|Mosel Kabinett|Chablis','The Napa Chardonnay has the body and butter note for the pan juices, with ripe pineapple to finish.']
-  ]
- },
- 'Loire Valley':{
-  geography:'m93 h40 m443',
-  map:['We’re staying in Nantes. Which of these Loire wine regions is closest?','Muscadet|Vouvray|Chinon|Sancerre','Muscadet vineyards surround Nantes near the Atlantic end of the Loire Valley.'],
-  country:'France',wines:[13,14,7,18,19],focus:'Work from the coast upriver. Check sweetness before you recommend a white.',
-  menu:[['Goat cheese salad','Mussels in white wine'],['Ginger pork','Quail with olives'],['Pear tart','Lemon sorbet']],
-  bank:'i69 m89 m90 m91 m93 h37 h38 h40 m443 h5 h625 h626 h627 h628 h629 h630 h631 h633 h634 h635 h638 h639 h640 h642',
-  easy:[
-   ['We’d love to tour the Loire Valley. Which country should we visit?','France|Spain|Italy|Germany','The Loire Valley is in France. It takes its name from the Loire River.'],
-   ['Which of these grapes on the Loire list has pale green skins?','Sauvignon Blanc|Cabernet Franc|Pinot Noir|Gamay','Sauvignon Blanc is a white grape. Cabernet Franc, Pinot Noir and Gamay have dark skins.'],
-   ['I’d like just a hint of sweetness in my white. What style should I ask for?','Off-dry|Bone dry|Medium-sweet|Very sweet','An off-dry wine has a little noticeable sweetness. A bone-dry wine has almost none.'],
-   ['This Loire white smells like freshly cut grass. What kind of aroma is that?','Herbal|Floral|Tropical fruit|Baking spice','Fresh grass and green herbs go together in the herbal group. Sauvignon Blanc often has those aromas.'],
-   ['I’d like a Loire white with the refreshing bite of a lemon. Which style should I try?','A crisp white with plenty of acidity|A soft white with little acidity|A rich white with lots of oak|A mellow, low-acid dessert wine','Acidity gives a white wine that crisp, mouthwatering taste. A low-acid white usually feels softer.']
-  ],
-  pours:[
-   [1,'I like a white with quince, honey and enough acidity to stay refreshing. What would you pour?','Vouvray Demi-Sec|Sancerre Blanc|Pouilly-Fumé|Chablis','Our demi-sec Vouvray has a touch of sweetness and lively acidity. Its Chenin Blanc brings quince and honey.',7],
-   [1,'Which of your Loire reds has raspberry, violets and a little green pepper?','Chinon Rouge|Bourgueil|Haut-Médoc|Chianti Classico','The Chinon has raspberry and pepper. Our other Cabernet Franc, Bourgueil, has red currant and graphite.',18],
-   [2,'Which two Sauvignons take us across the Loire from the west bank to a flintier glass on the east?','Sancerre then Pouilly-Fumé|Pouilly-Fumé then Sancerre|Vouvray then Sancerre|Sancerre then Vouvray','Sancerre sits on the west bank. Across the Loire, our Pouilly-Fumé has grapefruit and a flinty finish.'],
-   [2,'Which Loire reds did we taste first north of the river with leafy notes, then by the Vienne with green pepper?','Bourgueil then Chinon|Chinon then Bourgueil|Sancerre then Bourgueil|Chinon then Sancerre','Bourgueil lies north of the Loire. Chinon follows the Vienne. Both of these reds are Cabernet Franc.']
-  ],
-  pairs:[
-   [0,'Goat cheese salad',13,'I like lemon and fresh herbs with goat cheese. Which dry white would you pour?','Which dry Sauvignon has enough acidity for the chèvre and has that gooseberry note I love?','Sancerre Blanc|Pouilly-Fumé|Vouvray Demi-Sec|Chablis','Our Sancerre echoes the herbs and has acidity to match the tang of the cheese. The Pouilly-Fumé is flintier.'],
-   [0,'Mussels in white wine',14,'Which crisp white would bring a grapefruit note to this broth?','I want a dry white to cut through this garlicky broth. Can we go for one with a struck-flint aroma?','Pouilly-Fumé|Sancerre Blanc|Vouvray Demi-Sec|Chablis','Our Pouilly-Fumé has the grapefruit, flint and acidity for the broth. Sancerre gives more gooseberry.']
-  ]
- },
- 'Mosel':{
-  geography:'',
-  map:['If we follow the Mosel downstream through Germany, which river will we reach?','Rhine|Danube|Main|Elbe','The Mosel is a tributary of the Rhine. The Saar and Ruwer flow into the Mosel farther upstream.'],
-  country:'Germany',wines:[11],focus:'We’re featuring a single Kabinett. Ask how sweet they like their wine and what’s on the plate.',
-  menu:[['Smoked salmon','Chili shrimp'],['Ginger pork','Thai green curry'],['Sliced pears','Fresh peaches']],
-  bank:'m161 m162 m163 m164 m404 h90 h91 h10 h93 h230 h604 h605 h606 h607 h608 h609 h611',
-  easy:[
-   ['We’d like to visit the Mosel wine region. Which country should we go to?','Germany|Austria|Switzerland|Hungary','The Mosel is one of Germany’s wine regions. Riesling is its best-known white grape.'],
-   ['I’m new to the Mosel. What color wine do you usually get from Riesling?','White|Red|Rosé|Tawny','Riesling is a white grape. It can make a pale, almost colorless wine or a richly golden one.'],
-   ['Our Riesling tastes a little sweet. What’s left in the wine to give it that sweetness?','Grape sugar|Grape tannin|Tartaric acid|Carbon dioxide','When yeast leaves some of the grape sugar behind, the wine can taste sweet.'],
-   ['This white tastes so fresh. What does a cool growing season help grapes keep as they ripen?','Acidity|Extra sugar|Thicker skins|More tannin','Grapes lose acid as they ripen. Cooler conditions can slow that loss and help the wine stay crisp.'],
-   ['You mentioned a citrus aroma in this Riesling. Which fruit should I look for?','Lime|Green apple|Peach|Pear','Lime, lemon and grapefruit are citrus fruits. This Riesling also smells of green apple, a different kind of fruit.']
-  ],
-  pours:[
-   [1,'My Mosel Riesling tastes sweet at first, then makes my mouth water. What keeps it feeling light?','High acidity|High tannin|Heavy new oak|High alcohol','Acidity balances the residual sugar. Our Kabinett feels light even with a little sweetness.',11],
-   [1,'When I see Kabinett on a Riesling, what does that word tell me?','How ripe the grapes were at harvest|How much sugar is left in the wine|How long the wine spent in barrel|How steep the vineyard is','Kabinett describes ripeness at harvest. The winemaker can ferment the wine dry or leave some sweetness.'],
-   [1,'Why go to the trouble of growing Riesling on a steep, south-facing slope in the Mosel?','More direct sunlight for ripening|A longer stretch of morning shade|More water held near the roots|Less wind reaching the grapes','A well-oriented slope can catch sunlight more directly, helping Riesling ripen in a cool climate.'],
-   [2,'Where were we standing when we watched the Mosel flow into the Rhine?','Koblenz|Mainz|Trier|Würzburg','The Mosel flows past Trier and eventually joins the Rhine at Koblenz.'],
-   [2,'How can the slate in a Mosel vineyard help the vines after sunset?','It gives back heat stored during the day|It channels warm air uphill at night|It reflects heat from the river after dark|It draws warm water up to the roots','Sun-warmed slate releases some heat after sunset, helping moderate temperatures on these steep sites.']
-  ],
-  pairs:[
-   [0,'Smoked salmon',11,'For the salty salmon, how would you want the Riesling to taste? I like light whites with a touch of sugar.','I want a little sweetness to contrast with the salt in the salmon. How would you balance the richness of the fish?','Off-dry with lively acidity|Dry with lively acidity|Off-dry with very low acidity|Rich, sweet and low in acidity','Our off-dry Kabinett contrasts the salt with a little sweetness. Fresh acidity cuts through the rich fish.'],
-   [1,'Thai green curry',11,'This curry has some heat. What sort of Riesling could take the edge off?','How would you balance the heat of this curry if I want to avoid any extra burn from the wine?','Off-dry, lower alcohol|Bone dry, higher alcohol|Off-dry, higher alcohol|Bone dry, low acidity','Our Kabinett is off-dry and low in alcohol. Its sweetness helps with chili and its acidity lifts the coconut milk.']
-  ]
- }
-};
 
-// A VIP adds a service preference. A collector asks about a specific
-// place or wine and gets a cellar note alongside the pairing explanation.
-const regionalHosts={
- 'Rack of lamb':['price','Keep the price between us.',
-  'I collect Left Bank reds. Which glass has the cedar and firm tannin I love with a fatty lamb chop?',
-  'The Haut-Médoc is on the Left Bank, where Cabernet Sauvignon often leads the blend.'],
- 'Beef with shallot jus':['taste','My guest will taste the bottle.',
-  'I’m looking for a Right Bank red like the ones I’ve put away. What has plush plum and cocoa to go with this jus?',
-  'Pomerol is on the Right Bank. Merlot is its signature grape.'],
- 'Wellfleet oysters':['glass','Just one glass for me.',
-  'I buy a lot of northern Burgundy. Which Chardonnay has the lemon and chalk notes I like with briny oysters?',
-  'Chablis is Burgundy’s northern outpost in the Yonne.'],
- 'Lobster with drawn butter':['wait','Wait until my guest gets here.',
-  'I’m building a case of Côte de Beaune whites. Which one has that hazelnut note to go with the drawn butter?',
-  'Meursault is a village in the Côte de Beaune.'],
- 'Tomato bruschetta':['pour','A small pour, please.',
-  'We collect reds from the hills between Florence and Siena. Which one has the bright cherry I like with tomato?',
-  'Chianti Classico comes from the historic growing area between those two cities.'],
- 'Braised short ribs':['host','I’ll taste the bottle first.',
-  'I’m saving a few Tuscan reds for a dinner like this. Which full-bodied Sangiovese shows dried cherry and leather?',
-  'Brunello is the local name for Sangiovese in Montalcino.'],
- 'Lamb with rosemary':['quiet','Keep it quiet during the speech.',
-  'I collect Rioja with a little American oak character. Which glass pairs that dill note with lively red cherry?',
-  'Dill and vanilla can both suggest American oak.'],
- 'Duck confit':['price','Show me the price discreetly.',
-  'I have some older Rioja at home. What would give me that same dried strawberry and leather alongside the confit?',
-  'Gran Reserva calls for extended aging. Look for developed fruit as well as oak.'],
- 'Grilled ribeye':['check','Bring me a single check.',
-  'I save my biggest Napa reds for a steak like this. What has enough grip for the ribeye, with cassis and vanilla?',
-  'Cassis is blackcurrant, a classic Cabernet Sauvignon descriptor.'],
- 'Roast chicken':['replace','Could I have a clean glass?',
-  'I’m laying down a few California whites. Which glass has the oak and buttery texture I want with roast chicken?',
-  'Oak can add vanilla, while malolactic conversion can add a buttery aroma.'],
- 'Goat cheese salad':['refill','Ask before you top me up.',
-  'I love the Sauvignon Blancs west of the river. Which glass brings that gooseberry note to the goat cheese?',
-  'Sancerre is on the west bank of the upper Loire.'],
- 'Mussels in white wine':['blind','Keep the label hidden.',
-  'My cellar is mostly whites from the east bank opposite Sancerre. Which one brings a flinty edge to the broth?',
-  'Pouilly-Fumé is made from Sauvignon Blanc on the east bank of the Loire.'],
- 'Smoked salmon':['pour','A small pour to start, please.',
-  'I collect delicate Rieslings. What balance would let a little sweetness soften the salt and keep the salmon fresh?',
-  'An off-dry Kabinett can feel light when the acidity is high.'],
- 'Thai green curry':['refill','Check before topping up.',
-  'I’m picking a Riesling from my cellar for curry. What should I look for on sweetness and alcohol to soften the heat?',
-  'Kabinett alone leaves the sweetness open. Check the producer’s tasting notes.']
-};
-;
-/* regional-night.js */
-// Regional Wine Night is a service theme. It uses the normal reservation,
-// clocks, seat order, tier schedule and pay scale. A region never changes s.ids.
+const regionalCards={"Bordeaux":{"country":"France","wines":[20,21,29,30],"focus":"Compare the two banks. Ask whether they like a firm grip or a softer finish.","menu":[["Pâté on toast","Wellfleet oysters"],["Rack of lamb","Beef with shallot jus"],["Poached pears","Chocolate cake"]]},"Burgundy":{"country":"France","wines":[1,2,3,35],"focus":"Pour the whites side by side. Find out how much richness the table wants.","menu":[["Wellfleet oysters","Mushroom tartlet"],["Lobster with drawn butter","Roast duck"],["Pear tart","Crème brûlée"]]},"Tuscany":{"country":"Italy","wines":[41,40],"focus":"Compare the two Tuscan reds. Ask how much grip the guest enjoys.","menu":[["Tomato bruschetta","Prosciutto and melon"],["Braised short ribs","Spaghetti Bolognese"],["Tiramisu","Fresh peaches"]]},"Rioja":{"country":"Spain","wines":[48,49],"focus":"We’ve opened two reds side by side. Listen for fresh fruit, oak and signs of age.","menu":[["Charred peppers","Mushroom tartlet"],["Lamb with rosemary","Duck confit"],["Orange almond cake","Poached pears"]]},"Napa Valley":{"country":"United States","wines":[4,36,31,22,50],"focus":"We’ve opened five wines. Ask if the guest wants bright fruit or a fuller, riper style.","menu":[["Miso scallop","Tuna with sesame"],["Grilled ribeye","Roast chicken"],["Peach salad","Pecan pie"]]},"Loire Valley":{"country":"France","wines":[13,14,7,18,19],"focus":"Work from the coast upriver. Check sweetness before you recommend a white.","menu":[["Goat cheese salad","Mussels in white wine"],["Ginger pork","Quail with olives"],["Pear tart","Lemon sorbet"]]},"Mosel":{"country":"Germany","wines":[11],"focus":"We’re featuring a single Kabinett. Ask how sweet they like their wine.","menu":[["Smoked salmon","Chili shrimp"],["Ginger pork","Thai green curry"],["Sliced pears","Fresh peaches"]]}};
 const regionalNight=(()=>{
  const names=Object.keys(regionalCards);
  const current=(f=s.floor)=>starredService()&&f?.night===s.night&&f.level===s.l?f.regional:null;
- const rows=new Map(),pools=new Map();
- const source=code=>rows.get(code)||byCode.get(code);
- function register(region,slug,group,tier,q,choices,why,extra={}){
-  const options=choices.split('|'),code='vine-'+region.toLowerCase().split(' ')[0]+'-'+slug;
-  const name=group==='pair'?'Food pairing':group==='pour'?'Choosing a bottle':'Wine basics';
-  const row={code,name,regional:region,group,tier,q,why,needs:[],options,a:options[0],...extra};
-  rows.set(code,row);
-  return row
+
+ const rows=new Map();
+ function capacity(name,level=s.l,ids=s.ids){
+  const plan=progression[level];
+  return bands.reduce((n,band,i)=>n+Math.min([...plan].filter(t=>Number(t)===i).length,
+   questionPool(i,ids,'Mixed',level).filter(r=>r.places?.includes(name)).length),0)
  }
- for(const [region,card] of Object.entries(regionalCards)){
-  const geography=card.geography.split(' ');
-  const pool=card.bank.split(' ').map(key=>{
-   const id=({i:'intro16',m:'medium',h:'hard'})[key[0]]+'-'+key.slice(1);
-   const row=byCode.get(id);
-   return geography.includes(key)?{...row,geography:true}:row
-  });
-  const [q,choices,why]=card.map;
-  pool.push(register(region,'map','study',1,q,choices,why,{geography:true,name:region==='Mosel'?'German wine':region}));
-  card.easy.forEach(([q,opts,why],i)=>pool.push(register(region,'base'+i,'study',0,q,opts,why)));
-  card.pours.forEach(([tier,q,opts,why,wine],i)=>pool.push(register(region,'glass'+i,'pour',tier,q,opts,why,
-   {advice:true,...(wine==null?{}:{wineIds:[wine]})})));
-  card.pairs.forEach(([course,plate,wine,intro,advanced,opts,why],i)=>{
-   for(const tier of [1,2])pool.push(register(region,'plate'+i+'-'+tier,'pair',tier,tier===1?intro:advanced,opts,why,
-    {dish:courses[course]+' · '+plate,needs:[wine],wineIds:[wine]}))
-  });
-  pools.set(region,pool)
+ function options(){
+  return names.filter(n=>capacity(n)>=Math.ceil(schedule().length*phoneBank.rules.regionalMinimum))
  }
- function pairs(food){
-  const a=current();
-  return pools.get(a.name).filter(o=>o.dish&&o.tier===Math.min(s.l,2)&&(!food||o.dish.endsWith(' · '+food)))
+ function book(f){
+  const allowed=options();
+  const recent=s.record.reports.filter(r=>r.regional).slice(0,names.length-1).map(r=>r.regional.name);
+  const fresh=allowed.filter(n=>!recent.includes(n));
+  if(allowed.length)f.regional={name:pick(fresh.length?fresh:allowed)}
+  else pairingNight.book(f)
  }
  function menu(){
   const card=regionalCards[current().name];
   return card.menu.map(group=>group.map(plate=>[plate,[]]))
  }
- // Plan one deck per difficulty. Reserve a geography question and a cellar
- // decision early, then rotate the rest. Unopened questions cost no exposure.
- function deck(region,tier){
-  const pool=pools.get(region).filter(o=>!o.dish&&o.tier===tier&&studyLevelAllowed(o));
-  const next=[],counts=rotation().counts;
-  const shuffle=items=>mix(items).sort((a,b)=>(counts[a.code]||0)-(counts[b.code]||0));
-  const study=shuffle(pool.filter(o=>!o.advice));
-  const pour=shuffle(pool.filter(o=>o.advice));
-  if(tier===0)return study.map(o=>o.code);
-  const place=study.findIndex(o=>o.geography);
-  if(study.length)next.push(...study.splice(Math.max(0,place),1));
-  if(pour.length)next.push(pour.shift());
-  if(tier===2&&s.l===3){
-   const i=study.findIndex(o=>o.certified);
-   if(i>=0)next.push(...study.splice(i,1))
-  }
-  // Spread the practical questions out through long runs of a single tier.
-  while(study.length||pour.length){
-   if(study.length)next.push(study.shift());
-   if(study.length)next.push(study.shift());
-   if(pour.length)next.push(pour.shift())
-  }
-  return next.map(o=>o.code)
- }
- function book(f){
-  const recent=s.record.reports.filter(r=>r.regional).slice(0,names.length-1).map(r=>r.regional.name);
-  const name=pick(names.filter(n=>!recent.includes(n)));
-  f.regional={name,decks:[0,1,2].map(t=>deck(name,t))};
-  // The reservation already exists. Keep the guest, their seat and their
-  // history. Substitute the region's actual dinner order for the house dish.
-  const guest=f.celebration||f.visit;
-  if(guest){
-   const menu=pairs(),fresh=menu.filter(o=>o.needs[0]!==guest.regular?.wine);
-   guest.code=pick(leastSeen(fresh.length?fresh:menu)).code
-  }
- }
- function question(tier,used){
-  const a=current(),remaining=a.decks[tier].filter(id=>!used.includes(id));
-  const covered=new Set(used.map(id=>source(id)).filter(Boolean).map(family));
-  const code=remaining.find(id=>!covered.has(family(source(id))))||remaining[0];
-  return {...source(code),regional:a.name}
- }
- // A returning diner remembers the previous successful recommendation.
- // VIPs require both a wine choice and a discreet service decision.
- function occasion(row,kind,regular){
-  const item={...row,occasion:kind};
-  const [service,request,question,note]=regionalHosts[row.dish.split(' · ')[1]];
-  if(kind==='collector')return {...item,q:question,why:note+' '+row.why};
-  if(kind==='vip'){
-   const [yes,no,why]=specialRequests.service[service];
-   const options=row.options.slice(0,2).flatMap(w=>[yes,no].map(act=>w+' · '+act));
-   return {...item,q:request+' '+row.q,options,a:options[0],why:why+' '+row.why}
-  }
-  const prefix={
-   birthday:'It’s my birthday. ',anniversary:'We’re celebrating our anniversary. ',
-   indecisive:'Can you help me decide? ',
-   demanding:'I’m particular about this. '
-  };
-  if(kind==='regular'){
-   const wine=guestBook.bottleName(regular.wine);
-   item.regular={...regular};
-   return {...item,q:'I liked the '+wine+' last time. '+row.q}
-  }
-  item.q=(prefix[kind]||'')+row.q;
-  return item
- }
- // The first group in the House list contains every featured pour exactly
- // once, including bottles on temporary loan. The other groups remain searchable.
  function bottles(){return regionalCards[current()?.name]?.wines||[]}
  function shelf(ids){
   const wines=bottles();
@@ -2270,7 +1297,7 @@ const regionalNight=(()=>{
  function briefing(covers,booking){
   const name=current().name;
   return postcard(name,'lineup')+'<p>“We’ve got '+covers+' covers for '+name+' night.'+booking+' '+regionalCards[name].focus+
-    ' Expect questions about the region and one food pairing.”</p>'+selection()
+    ' At least half the questions will feature the region or its wines.”</p>'+selection()
  }
  function notes(){
   return current()?postcard(current().name,'dinner')+selection():''
@@ -2289,7 +1316,7 @@ const regionalNight=(()=>{
    const list=entries.filter(test);
    return [list.filter(o=>o.good).length,list.length]
   };
-  return {name:a.name,study:by(o=>!isRecommendation(o)),pour:by(o=>!o.dish&&isRecommendation(o)),pair:by(o=>o.dish)}
+  return {name:a.name,study:by(o=>!isRecommendation(o)),pour:by(o=>!o.dish&&isRecommendation(o)),pair:[0,0]}
  }
  function review(r){
   const a=r.regional;if(!a)return '';
@@ -2297,149 +1324,12 @@ const regionalNight=(()=>{
   const total=a.study[1]+a.pour[1]+a.pair[1],right=a.study[0]+a.pour[0]+a.pair[0];
   const item=(title,[n,d])=>d?'<div><span>'+title+'</span><strong>'+n+' / '+d+'</strong></div>':'';
   return '<details class="planDebrief regionalReview"><summary>'+a.name+' · '+(total?right+' / '+total+' regional answers':'Regional Wine Night')+'</summary>'+
-   postcard(a.name,'report')+'<div class="regionCounts">'+item('Wine and place',a.study)+item('Recommendations',a.pour)+item('Food pairing',a.pair)+'</div>'+
+   postcard(a.name,'report')+'<div class="regionCounts">'+item('Wine and place',a.study)+item('Recommendations',a.pour)+'</div>'+
    '<p>'+atlasGuide.places.get(a.name).clue+'</p></details>'
  }
- return {current,rows,names,pools,book,menu,pairs,question,occasion,bottles,shelf,briefing,notes,map,paint,report,review}
-})();
-;
-/* inspection-service.js */
-// Two ordinary guest slots carry the service checks. Each situation has
-// a short observation for the inspector's column and a teachable correction.
-// The first choice is the key. presentQuestion shuffles the four choices once.
-const inspectionService=(()=>{
- const rows=new Map();
- function add(stage,tier,id,title,q,choices,why,praise){
-  const code='guide-'+id,options=choices.split('|');
-  rows.set(code,{code,name:'Table service',inspectionCheck:stage,tier,advice:true,
-    title,q,options,a:options[0],needs:[],why,praise})
- }
- // First check · The guest sets a preference or describes the order.
- add(1,0,'price','Discretion',
-  'I’m hosting and I’d rather keep my budget private. How can you show me what’s in my price range?',
-  'Point out a few bottles in that range|Read out the prices as we go|Ask the table to agree on a price|Name the least expensive bottle',
-  'Use the printed prices to discuss a range quietly. Let the host decide what to share.',
-  'The host set a budget without anyone else hearing a number.');
- add(1,0,'approve','First taste',
-  'I ordered the wine, but my sister knows this producer. Could she taste it for us?',
-  'Offer her the first taste|Give the host a taste first|Start with the person by the bottle|Pour everyone a full glass together',
-  'The host can ask someone else to taste the wine. In this case, offer the first taste to the sister.',
-  'The first taste went to the sister who knew the producer.');
- add(1,0,'glass','One glass',
-  'I’m only having one glass. Where on this wine list should I look first?',
-  'Wines by the glass|Half bottles|The reserve cellar|The full dinner pairing',
-  'Start with the by-the-glass selection for a single serving. A half bottle usually holds more than one glass.',
-  'A guest who wanted one glass got a simple way to order it.');
- add(1,0,'label','The label',
-  'Before you open it, I’d like to check the producer and year. Could you show me?',
-  'Turn the unopened bottle’s label toward me|Show the capsule on the neck|Show the wine in a tasting glass|Offer the cork for inspection',
-  'Turn the label toward the guest while the bottle is still sealed. Confirm the producer, wine and vintage.',
-  'The host had time to read the label before the bottle was opened.');
- add(1,1,'quiet','Quiet service',
-  'My partner is giving a speech. How can we open the Champagne quietly?',
-  'Hold the cork and turn the bottle slowly|Hold the bottle and turn the cork quickly|Rock the cork gently from side to side|Pull the cork up in one steady motion',
-  'With the chilled bottle pointed away from people, keep control of the cork and turn the bottle slowly for a gentle hiss.',
-  'The Champagne was opened without interrupting a speech.');
- add(1,1,'oak','Serving temperature',
-  'I can barely smell the fruit in this Chardonnay. It just came off ice. What would help?',
-  'Let a small pour warm a little|Put the bottle back in ice water|Pour it into a chilled glass|Keep the pour cold and swirl harder',
-  'Very cold wine can show little aroma. Let the sample warm a little and taste again before adjusting the bottle.',
-  'A small sample of Chardonnay was allowed to open up in the glass.');
- add(1,1,'flight','Tasting order',
-  'Could we compare a delicate dry white with a rich dessert wine? How would you serve them?',
-  'Dry white first, separate glasses|Dessert first, separate glasses|Dessert first, reuse the same glass|Alternate pours in one glass',
-  'Start with the lighter, dry wine. Separate glasses preserve each sample and let guests compare them side by side.',
-  'A delicate white had its moment before the sweet wine arrived.');
- add(1,1,'waiting','Timing the pour',
-  'The kitchen says our mains are twenty minutes away. Can you open the red when they arrive?',
-  'Keep it sealed and confirm the timing|Open now and pour when the mains arrive|Decant now and pour with the mains|Offer a taste now and leave it open',
-  'The guest chose the timing. Coordinate with the kitchen so the bottle can be presented and opened with the food.',
-  'The red arrived just as the main course landed.');
- add(1,2,'basket','A mature bottle',
-  'Our old claret arrived in a basket with the deposit along one side. How would you serve it now?',
-  'Keep the same tilt and decant over a light|Stand it upright and decant immediately|Turn the deposit upward before decanting|Roll it label up and pour through a screen',
-  'Keep the deposit on the same side. Pour in a gentle, continuous motion with a light under the shoulder and stop as sediment approaches.',
-  'The claret stayed at its resting angle until the clear wine was off the deposit.');
- add(1,2,'sample','Deciding on air',
-  'This young red seems closed. How can we see if air helps before decanting the rest?',
-  'Compare swirled and still samples|Give the whole bottle a wide decant|Leave the cork out for a set hour|Warm one sample and chill the other',
-  'Compare two small pours at the same temperature. Swirl just one and assess how its aromas change before deciding on a decanter.',
-  'A two-glass trial let the host judge how much air the red needed.');
- add(1,2,'parallel','A blind comparison',
-  'We’re comparing two vintages blind. How will you keep the pours fair and identify each wine afterward?',
-  'Code both bottles and match numbered glasses|Mask both bottles and use different glass shapes|Pour both in the same glass in turn|Number the glasses after moving the bottles',
-  'Code the bottles before pouring, keep a private key and use matching numbered glasses with equal pours. Glass shape can affect aroma.',
-  'Even pours and numbered stems kept the blind comparison fair.');
- add(1,2,'vertical','A vertical tasting',
-  'I brought three bottles from one estate. What do you check to make sure we have a vertical tasting?',
-  'Same wine and cuvée, different vintages|Same vintage, different estates|Different cuvées from one vintage|Same wine and vintage, different formats',
-  'A vertical compares vintages of the same wine. Check the exact cuvée as well as the producer and year.',
-  'The sommelier checked each cuvée before setting up the vertical.');
+ return {current,rows,names,capacity,options,book,menu,bottles,shelf,briefing,notes,map,paint,report,review}
 
- // Second check · Follow-through and finishing the service.
- add(2,0,'refill','A quiet refill',
-  'I’m taking my time with this wine. How can I decide when I get a refill?',
-  'Ask before each refill|Top up when the level drops|Match the other guests’ pours|Refill when the next course comes',
-  'Let the guest set the pace. Ask before each refill when that is their preference.',
-  'A guest who wanted to linger was given room to do so.');
- add(2,0,'no-wine','An empty place',
-  'I’m skipping alcohol tonight. How can I still join the toast?',
-  'Offer a nonalcoholic drink for the toast|Pour a very small taste of the wine|Bring a low-alcohol wine instead|Leave the guest out of the toast',
-  'Include the guest in the toast with the alcohol-free choice they requested.',
-  'Everyone had a glass for the toast, including a guest who skipped wine.');
- add(2,0,'space','Room in the glass',
-  'I’m just learning to taste wine. How can I get more aroma from this glass without spilling any?',
-  'Swirl gently with the base on the table|Swirl a full glass in the air|Leave a full glass completely still|Fill a narrow glass to the rim',
-  'Leave space in the bowl for a gentle swirl and for aromas to gather.',
-  'Measured pours left room for guests to explore the aromas.');
- add(2,0,'finish','Another bottle',
-  'I ordered this bottle for the table. When it runs out, what should happen before you open another?',
-  'Confirm the next bottle with the host|Open the same wine as soon as it runs out|Ask whoever has an empty glass|Let the server select a second wine',
-  'An empty bottle isn’t an order. Ask the host if they’d like another and confirm the selection.',
-  'A second order was cleared with the host before the cork was pulled.');
- add(2,1,'change','Changing wines',
-  'I’d like to compare what’s left of my Pinot Noir with the next red. What should we do with my glass?',
-  'Leave it and set a fresh glass beside it|Top it off with the new red|Empty it and reuse the stem|Take it away until the next course',
-  'A fresh glass preserves the first wine and lets the guest compare both pours.',
-  'Both reds stayed on the table in separate stems.');
- add(2,1,'host-last','Serving order',
-  'I ordered the bottle and approved it. Everyone’s having some. Who gets the last full pour?',
-  'The host’s|The person nearest the host|The first guest served|The person nearest the wine stand',
-  'In formal service, pour for the other guests first, then return to complete the host’s glass.',
-  'After approval, the other guests were served before the host’s full pour.');
- add(2,1,'sparkling','Keeping the bubbles',
-  'We’re saving the rest of our Champagne for dessert. How can we keep the bubbles?',
-  'Fit a sparkling stopper and keep it cold|Use a vacuum pump and keep it cold|Put a spoon in the neck and chill it|Leave it uncapped in an ice bucket',
-  'Use a pressure-rated sparkling wine stopper and keep the bottle chilled. A vacuum pump draws out dissolved gas.',
-  'A proper stopper kept the Champagne lively for dessert.');
- add(2,1,'equal','Sharing the last glass',
-  'We have 150 mL left and three people sharing it equally. How much should you pour in each glass?',
-  '50 mL|60 mL|75 mL|45 mL',
-  'Divide the remaining 150 mL among three glasses. Start a little short and even up the pours.',
-  'A question about splitting the last glass got a precise answer.');
- add(2,2,'fragile','A fragile vintage',
-  'This older red has a deposit and the fruit is fading quickly. We’re ready to drink it. What would you do?',
-  'Gently separate the deposit and serve at once|Use a broad decanter for an hour|Double decant and leave it open|Aerate each pour through a screen',
-  'A fragile wine can lose its remaining fruit with prolonged aeration. Separate the sediment gently and serve promptly.',
-  'A fragile red was served while its perfume was still there.');
- add(2,2,'balance','Matching pours',
-  'After a 30 mL taste from a 750 mL bottle, how much can four of us have per pour over two equal rounds?',
-  '90 mL|93.75 mL|100 mL|120 mL',
-  'The tasting pour leaves 720 mL. Two rounds for four guests make eight pours of 90 mL each.',
-  'The sommelier remembered to allow for the tasting pour when planning two equal rounds.');
- add(2,2,'port','A clear finish',
-  'A streak of sediment has reached the shoulder of our Vintage Port as you decant. What happens now?',
-  'Stop pouring and leave the last wine behind|Raise the bottle higher and finish quickly|Turn the bottle to move the streak aside|Let the last wine run into the decanter slowly',
-  'Stop as sediment reaches the shoulder. Sacrifice the last little bit to keep the decanter clear.',
-  'The last cloudy trickle of Port stayed in the bottle.');
- add(2,2,'second','The second bottle',
-  'I’ve saved a sip of our first bottle. How can we compare it with a second bottle of the same vintage?',
-  'Confirm the label and taste in a fresh stem|Top up the old glass and taste the blend|Check the second cork and pour straightaway|Pour into the first decanter and taste again',
-  'Confirm the new bottle and offer a separate taste in a clean glass. Even two bottles of the same vintage can differ.',
-  'A clean stem gave the host a fair comparison of two bottles from the same vintage.');
- return rows
 })();
-;
 /* inspection.js */
 // The Dining Guide inspects the whole shift. Its observer is a diner on the
 // existing seating plan, never a second roll in the reservation pool.
@@ -2460,8 +1350,8 @@ const inspectionNight=(()=>{
   if(!a||eveningReview.second(party))return;
   const num=a.slots.indexOf(++a.seen)+1;
   if(!num)return;
-  const pool=[...inspectionService.values()].filter(o=>o.tier===tier&&o.inspectionCheck===num);
-  return pick(leastSeen(pool))
+
+  return num
  }
  // An unvisited table leaves no journal row. Remember its number for the
  // closing column without manufacturing a question or scoring it again.
@@ -2491,31 +1381,16 @@ const inspectionNight=(()=>{
   if(miss)notes.push({table:miss.table,title:miss.name||'Guest question',ok:false,text:miss.why});
   return notes
  }
- function column(a,results,met){
-  const {checks,pair,log}=results,late=s.done-s.served;
-  const dish=pair?.dish.split(' · ')[1];
-  const course=dish&&(/^(Wellfleet|Caprese|Thai)/.test(dish)?dish:dish[0].toLowerCase()+dish.slice(1));
-  if(late){
-   const where=a.late[0]?'Table '+a.late[0]:'One party';
-   return where+' waited too long. '+(late===1?'Even one unanswered request changes the feel of a meal.':late+' requests went unanswered across the room.')
-  }
-  const missed=checks.find(o=>!o.good);
-  if(missed)return 'A guest at table '+missed.table+' needed better guidance on '+missed.title.toLowerCase()+'. '+
-   (pair?.good?'The pairing for the '+course+' was a highlight, but I look for the same care throughout the meal.':'The team needs to give each request the same attention.');
-  if(pair&&!pair.good)return 'Service was attentive, but the wine suggested for the '+course+' at table '+pair.table+' didn’t suit the guest’s preferences.';
-  if(!met){
-   if(s.sat<goal&&pair?.good)return 'The match for the '+course+' stood out. Advice elsewhere was uneven, and the room finished at '+s.sat+'% satisfaction.';
-   return 'The team left part of the service unfinished. Every table deserves the same care from the first pour to the last.'
-  }
-  const praise=checks.find(o=>o.table===a.table)?.praise||checks[(s.night+a.table)%checks.length].praise;
-  if(s.correct===s.done)return praise+' Every request across the room was handled correctly, including the pairing for the '+course+'.';
-  const flaw=log.find(o=>!o.good);
-  return praise+(flaw?' The advice at table '+flaw.table+' needed work, but':' Still,')+' the team earned a recommendation for the evening as a whole.'
+
+ function column(a,{checks},met){
+  if(s.served<s.done)return 'One or more tables were still waiting when time ran out.';
+  const miss=checks.find(o=>!o.good);
+  return met?'The team gave both guests sound advice and served the entire room on time.':miss?'At table '+miss.table+', '+miss.why:'We needed more consistent service throughout the room.'
  }
  function grade(){
   const a=current();if(!a)return;
   const results=progress(),{pair,passed}=results,total=schedule().length;
-  const met=s.sat>=goal&&s.served===total&&passed===2&&!!pair?.good;
+  const met=s.sat>=goal&&s.served===total&&passed===2;
   return {table:a.table,look:a.look,goal,total,timely:s.served,checks:passed,pair:!!pair?.good,met,
    rep:met?rep:0,bonus:met?pay[s.l]:0,copy:column(a,results,met),notes:observations(a,results)}
  }
@@ -2534,7 +1409,6 @@ const inspectionNight=(()=>{
   return '<div class="guideTargets">'+
    row(live?'Satisfaction · '+goal+'% goal':'Satisfaction',live?s.sat+'%':goal+'% or better',live?s.sat>=goal:null)+
    row('Service checks',live?a.passed+' / 2 correct':'Both correct',live?(a.passed<a.checks.length?false:a.passed===2||null):null)+
-   row('Food pairing',live?(a.pair?(a.pair.good?'Correct':'Missed'):'To come'):'Correct',a?.pair?.good)+
    row('Timeouts',live?String(s.done-s.served):'None',live?s.done===s.served:null)+
    '</div><div class="guidePay">'+icon()+'<span>Pass the inspection</span><b>+'+cash(pay[s.l])+' · +'+rep+' rep</b></div>'
  }
@@ -2557,7 +1431,7 @@ const inspectionNight=(()=>{
    '<div class="guideBy">Inspector’s report · Table '+a.table+'</div></div></div><p>'+esc(a.copy)+'</p>'+
    '<div class="guideMarks">'+field('Satisfaction',r.sat+'% <small>Goal '+a.goal+'%</small>',r.sat>=a.goal)+
    field('On time',a.timely+' / '+a.total,a.timely===a.total)+
-   field('Service checks',a.checks+' / 2',a.checks===2)+field('Pairing',a.pair?'Correct':'Missed',a.pair)+'</div>'+
+   field('Service checks',a.checks+' / 2',a.checks===2)+'</div>'+
    (a.met?'<div class="guideAward">Inspection bonus &nbsp; +'+cash(a.bonus)+' · +'+a.rep+' rep</div>':'')+
    (notes?'<details><summary>Table notes</summary><ol>'+notes+'</ol></details>':'')+'</article>'
  }
@@ -2573,83 +1447,12 @@ const inspectionNight=(()=>{
 // so guests and table calls keep their usual chances.
 const serviceNight=(()=>{
  const phases=['First seating','Second seating','Last seating'];
- // The team knows the booking. The guest supplies the new information.
- // Store stable IDs and shuffled indices so returning to a decision is safe.
- const cases={
-  toast:{
-   action:'open',wine:'Champagne Brut',note:'A quiet Champagne toast',
-   ask:'My sister’s about to give a speech. Could you open this quietly?',
-   fact:'Chilled and approved by the host.',
-   options:['Hold the cork and slowly turn the bottle','Twist the cork out with a quick pull','Use the wine key for a little leverage'],
-   hint:'Can you hold the cork?',
-   why:'Point it away from people. Keep a firm grip on the cork and ease the pressure out as you turn the bottle.',
-   reply:'She didn’t miss a word. Thank you.'},
-  white:{
-   action:'chill',wine:'Chablis',note:'Chablis with the starters',
-   ask:'Our starters are on the way. Could you chill this down quickly?',
-   fact:'The bottle just arrived warm.',
-   options:['Use a bucket of ice and water','Rest the base on a bed of ice','Wrap it in linen and refrigerate it'],
-   hint:'Could you cool the whole bottle?',
-   why:'Ice water surrounds the glass and cools it evenly. Check the temperature before pouring.',
-   reply:'That’s just how I like it. Nice and cool.'},
-  ceremony:{
-   action:'open',wine:'Sancerre',note:'The host will taste first',
-   ask:'I ordered the wine. May I see the label before you open it?',
-   fact:'The bottle is still sealed.',
-   options:['Show the label and confirm the wine and year','Pull the cork and bring back the label','Set it on the sideboard and offer a taste'],
-   hint:'I’d like to see the year first, please.',
-   why:'Present the label to the person who ordered, name the wine and vintage, and wait for approval before opening.',
-   reply:'Yes, that’s the year we had in Paris. Please go ahead.'},
-  cellar:{
-   action:'decant',red:true,wine:'Haut-Médoc',note:'An older Bordeaux',
-   ask:'See the sediment? I’d love a clear glass if you can manage it.',
-   fact:'Rested upright overnight. Decanting approved.',
-   options:['Pour gently and stop as sediment nears the neck','Swirl the bottle before pouring it slowly','Pour in stages, standing it up between pours'],
-   hint:'Can we keep the deposit in one place as you pour?',
-   why:'Keep the sediment settled. Use a light under the shoulder, pour steadily and leave the cloudy last bit behind.',
-   reply:'Beautiful. Look how clear that is.'},
-  air:{
-   action:'decant',red:true,wine:'Napa Cabernet',note:'Cabernet with the mains',
-   ask:'That first taste has opened up nicely. Could we do that for the whole bottle?',
-   fact:'A fresh pour still tastes tight.',
-   options:['Offer a wide decanter and check it again soon','Recork it and wait until the main course','Pour straight into narrow flutes'],
-   hint:'It smelled much better after some air.',
-   why:'The comparison shows that air helps this wine. A wide decanter gives it more surface contact with air.',
-   reply:'There’s that black cherry again. I love it.'},
-  cellarCheck:{
-   action:'replace',red:true,wine:'Chianti Classico',note:'Chianti for the table',
-   ask:'Still smells like wet cardboard. Could we try a fresh bottle?',
-   fact:'Confirmed. Exchange approved.',
-   options:['Replace it and offer a fresh taste in a clean glass','Aerate this bottle and revisit it with the food','Chill this bottle and bring fresh glasses'],
-   hint:'Could we try a new bottle?',
-   why:'A persistent musty smell and muted fruit suggest cork taint. Set the bottle aside and check the replacement with the host.',
-   reply:'That’s much better. Now I can smell the cherries.'},
-  finish:{
-   action:'chill',wine:'Sauternes',note:'Sauternes to share',
-   ask:'Could we have our Sauternes chilled when dessert arrives?',
-   fact:'The bottle is at room temperature.',
-   options:['Set it in ice water and check before pouring','Pour now and leave the glasses on the table','Stand it beside the ice bucket until dessert'],
-   hint:'Let’s cool the bottle itself while we wait.',
-   why:'Chill the bottle in ice water and check it as dessert approaches. Pouring early lets the wine warm in the glass.',
-   reply:'Perfect timing. Here comes dessert.'},
-  port:{
-   action:'decant',red:true,wine:'Vintage Port',note:'Mature Vintage Port',
-   ask:'Can we leave the sediment in the bottle?',
-   fact:'The Port smells clean.',
-   options:['Decant slowly over a light, leaving the deposit','Exchange the Port for another bottle','Roll the bottle to loosen the deposit'],
-   hint:'I’d love a clear pour.',
-   why:'Mature Vintage Port can throw a deposit. A steady pour over a light shows you when to stop.',
-   reply:'That last glass is as clear as the first.'},
-  encore:{
-   action:'replace',wine:'Champagne Brut',note:'Champagne to finish',
-   ask:'This one’s flat. Could we try another bottle before the toast?',
-   fact:'Flat in a fresh glass. Swap approved.',
-   options:['Present a fresh bottle and offer a new taste','Fit a stopper and wait for the bubbles to return','Move the open bottle to a colder bucket'],
-   hint:'Could we start with a fresh bottle?',
-   why:'A stopper can preserve bubbles that remain. It cannot restore lost carbonation. Check the replacement before serving the group.',
-   reply:'Now that’s a proper send-off. Cheers!'}
- };
- const pools=[['toast','white','ceremony'],['cellar','air','cellarCheck'],['finish','port','encore']];
+
+ function caseFor(id){
+  const r=byCode.get(id);
+  const action=/decant|sediment/i.test(r?.q)?'decant':/chill|cool|warm|temperature/i.test(r?.q)?'chill':'open';
+  return {note:action==='chill'?'Temperature':action==='decant'?'Decanting':'Wine service',wine:'Guest request',action,fact:'',ask:r?.q,options:r?.options,why:r?.why||'',hint:'Let me put that another way.',reply:'Thanks for explaining.'}
+ }
  const plan=()=>starredService()&&s.floor?.night===s.night&&s.floor.level===s.l?s.floor.tableside:null;
  const stepAt=table=>plan()?.find(v=>v.table===table&&!v.closed);
  const pending=()=>s.pending&&!s.pending.choice&&stepAt(s.pending.table);
@@ -2685,16 +1488,15 @@ const serviceNight=(()=>{
   // by those parties, retaining all other bookings in their original order.
   const cuts=[0,1,2,3].map(i=>Math.floor(i*regular.length/3));
   const prior=book.reports.find(r=>r.tableside)?.tableside.steps;
-  const used=new Set();
-  f.tableside=pools.map((pool,w)=>{
+
+  const rows=extraRequests(f);
+  f.tableside=rows.map((row,w)=>{
    const first=w?f.arrivals.indexOf(regular[cuts[w]]):0;
    const end=w===2?f.arrivals.length:f.arrivals.indexOf(regular[cuts[w+1]]);
    for(const slot of f.arrivals.slice(first,end))slot.seating=w;
    const slot=pick(regular.slice(cuts[w],cuts[w+1]));
-   const fresh=pool.filter(id=>!used.has(cases[id].action));
-   const id=pick(fresh.filter(id=>id!==prior?.[w]?.id))||pick(fresh);
-   used.add(cases[id].action);
-   return {table:slot.i+1,id,order:mix([0,1,2]),tries:[],closed:false}
+
+   return {...row,table:slot.i+1,tries:[],closed:false}
   })
  }
  function hold(slot){
@@ -2713,7 +1515,7 @@ const serviceNight=(()=>{
  }
  function list(steps,receipt=false){
   return '<ol class="serviceList">'+steps.map((v,i)=>{
-   const c=cases[v.id],result=v.result;
+   const c=caseFor(v.id),result=v.result;
    const status=({clean:'Served',saved:'Recovered',miss:'Manager helped',timeout:'Timed out'})[result];
    return '<li><span class="planTable">T'+v.table+'</span><div><small>'+phases[i]+'</small><b>'+c.note+'</b></div>'+
     (status?'<strong class="'+(earned(v)?'mint':'coral')+'">'+status+(earned(v)?'<br>+'+cash(earned(v)):'')+'</strong>':drinkMark(c.red?'red':c.wine==='Champagne Brut'?'flute':'white'))+
@@ -2723,7 +1525,7 @@ const serviceNight=(()=>{
  // A saved v92 dinner may still have bell tables alongside a second plan.
  function bellNote(course,last){
   const index=[0,last-1,last].indexOf(course),v=plan()?.[index];
-  return v?'<div class="bellCourse">'+icon()+'<b>T'+v.table+'</b> · '+cases[v.id].note+'</div>':''
+  return v?'<div class="bellCourse">'+icon()+'<b>T'+v.table+'</b> · '+caseFor(v.id).note+'</div>':''
  }
  function meeting(){
   const steps=plan(),f=s.floor,rush=dinnerRush.current(),tasting=tastingNight.current(),pairing=pairingNight.current(),event=privateEvent.current(),regional=regionalNight.current(),inspection=inspectionNight.current();
@@ -2754,7 +1556,7 @@ const serviceNight=(()=>{
    const pairing=pairingNight.current();
    if(pairing){
     const served=s.done-Number(!!bottleCalls.ticket()?.closed);
-    update='<p class="serviceNote">Wine Pairing Dinner <b>'+served+' / '+pairing.length+' pairings</b></p>'
+    update='<p class="serviceNote">Wine Discovery Dinner <b>'+served+' / '+pairing.length+' requests</b></p>'
    }
    // Only an announced reservation can appear here. Keep undercover visits private.
    const guest=s.floor?.celebration;
@@ -2789,7 +1591,7 @@ const serviceNight=(()=>{
  function show(){
   const v=pending();
   if(!v)return false;
-  const c=cases[v.id],i=plan().indexOf(v);
+  const c=caseFor(v.id),i=plan().indexOf(v);
   const content='<div class="stationScene"><canvas id="serviceScene" width="232" height="82" role="img"></canvas></div>'+
    '<div class="sheet servicePrompt"><div class="kicker">'+phases[i]+' · '+c.wine+'</div>'+
    '<p>“'+c.ask+'”</p><div class="stationNote">'+c.fact+'</div></div>'+
@@ -2800,38 +1602,37 @@ const serviceNight=(()=>{
   paintChoice(v);
   return true
  }
- function tableReport(v){const c=cases[v.id];return {code:'TABLE-'+v.id,q:c.ask,options:c.options,a:c.options[0],why:c.why}}
  function paintChoice(v){
   if(!v.result)Studio.start(v);
-  const row=cases[v.id],ok=earned(v),again=v.tries.length>0;
+  const row=caseFor(v.id),ok=earned(v),again=v.tries.length>0;
   const party=partyAt(v.table-1),seat=(party.speaker+1)%party.people.length;
   const other={...party.people[seat],seat};
   const canvas=$('serviceScene');
   const mood=v.result?(ok?'happy':'unsure'):again?'unsure':'asking';
-  canvas.setAttribute('aria-label',v.result?(ok?'The guest smiles. ':'The manager demonstrates. ')+
+  canvas.setAttribute('aria-label',v.result?(ok?'The guest smiles. ':'The manager helps. ')+
    ({chill:'The bottle settles into the ice bucket.',decant:'Wine pours into a decanter.',open:'The cork comes free.',replace:'A fresh bottle replaces the first.'})[row.action]:'Guest at table '+v.table);
   drawTableside(canvas,other,row,mood,!!v.result);
   if(v.result){
    $('servicePanel').innerHTML='<div class="stationResult" role="status"><strong class="'+(ok?'mint':'coral')+'">'+
     (ok?(v.result==='saved'?'Recovered':'Smooth service')+' · +'+cash(ok):'The manager steps in')+'</strong>'+
     '<p>'+(ok?'“'+row.reply+'”':row.options[0])+'</p><div>'+row.why+'</div></div>';
-   QuestionFeedback.mount($('servicePanel'),tableReport(v),'Tableside service');
+   QuestionFeedback.mount($('servicePanel'),byCode.get(v.id),'Tableside service');
    $('serviceClock').hidden=true;$('nextDiner').hidden=false;
    $('nextDiner').focus({preventScroll:true});
    return
   }
-  $('servicePanel').innerHTML='<div id="stationHint" aria-live="polite">'+(again?'“'+row.hint+'”':'What do you do?')+'</div>'+
-   '<div class="stationChoices">'+v.order.map((k,j)=>'<button onclick="serviceNight.act('+j+')" '+(v.tries.includes(k)?'disabled':'')+'><b>'+'ABC'[j]+'</b><span>'+row.options[k]+'</span></button>').join('')+'</div>'
+  $('servicePanel').innerHTML='<div id="stationHint" aria-live="polite">'+(again?'“'+row.hint+'”':'Your reply')+'</div>'+
+   '<div class="stationChoices">'+v.order.map((k,j)=>'<button onclick="serviceNight.act('+j+')" '+(v.tries.includes(k)?'disabled':'')+'><b>'+'ABCD'[j]+'</b><span>'+row.options[k]+'</span></button>').join('')+'</div>'
  }
  function act(j){
   const v=pending();
-  if(!v||v.result||!box.open||box.dataset.page!=='tableside'||!Number.isInteger(j)||j<0||j>2)return;
+  if(!v||v.result||!box.open||box.dataset.page!=='tableside'||!Number.isInteger(j)||j<0||j>3)return;
   const k=v.order[j];
   if(v.tries.includes(k))return;
   v.tries.push(k);
   if(!k)v.result=v.tries.length===1?'clean':'saved';
   else if(v.tries.length===2)v.result='miss';
-  if(Studio.enabled&&v.result){const report=tableReport(v);Studio.record(report,'Tableside service',v.result==='clean'?'correct':'incorrect',report.options[v.tries[0]],v)}
+  if(Studio.enabled&&v.result){const report=byCode.get(v.id);Studio.record(report,'Tableside service',v.result==='clean'?'correct':'incorrect',report.options[v.tries[0]],v)}
   save();piano.answer(!k);
   paintChoice(v)
  }

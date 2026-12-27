@@ -5,7 +5,7 @@ presets[1]=[...presets[0],1,13,7,8,20,22,41,25];
 presets[2]=[...presets[1],0,2,3,12,14,35,33,49,29,42,26,39,18,21,48,45];
 presets[3]=all;
 function available(r,ids){return (!r.contrasts||ids.filter(i=>r.contrasts.includes(i)).length>=3)&&(r.wine==null||ids.includes(r.wine))&&(r.second==null||ids.includes(r.second))}
-function newCareer(){return {edition:6,service26:true,intro16:true,bistroStart:1,dinnerOffset:Math.floor(Math.random()*840),menuSeed:Math.floor(Math.random()*8),offer:false,rep:0,sat:100,night:1,l:0,ids:[...presets[0]],mode:'Mixed',time:90,log:[],done:0,served:0,correct:0,history:[],pending:null}}
+function newCareer(){return {edition:6,bankEdition:phoneBank.version,service26:true,intro16:true,bistroStart:1,dinnerOffset:Math.floor(Math.random()*840),menuSeed:Math.floor(Math.random()*8),offer:false,rep:0,sat:100,night:1,l:0,ids:[...presets[0]],mode:'Mixed',time:90,log:[],done:0,served:0,correct:0,history:[],pending:null}}
 let savedService=null;
 function modeOptions(selected){
  return modes.map(o=>'<option '+(selected===o?'selected':'')+'>'+o+'</option>').join('')
@@ -22,6 +22,7 @@ diskCareer=read('lastPourV3');
 const prior=JSON.parse(diskCareer||'{}');
 careerExists=validCareer(prior);
 if(diskCareer&&!careerExists)throw Error('Unrecognized career');
+if(careerExists)s.bankEdition=prior.bankEdition||null;
 if(prior.edition===6){
  // Keep every course and held pairing of a pre-rotation save intact.
  Object.assign(s,{menuSeed:0,dinnerOffset:0,intro16:false,bistroStart:prior.night},prior);
@@ -86,7 +87,7 @@ function save(){
  const data=encodeCareer(s);
  if(data===diskCareer&&careerExists&&!storageWarning)return true;
  if(!storeValue('lastPourV3',data)){
-  storageWarning='Browser storage is unavailable. This career is only in memory.';displayWarning();return false
+  storageWarning='Device storage is unavailable. This career is only in memory.';displayWarning();return false
  }
  diskCareer=data;careerExists=true;storageWarning='';displayWarning();return true
 }
@@ -174,7 +175,7 @@ document.querySelector('main').classList.toggle('dinnerRush',rush);
 if(s.l===0)$('night').textContent=bistroHeading();
 else{
  const title=(savedService?'FREE PLAY · ':'SHIFT ')+String(s.night).padStart(2,'0')+' · '+'★'.repeat(s.l);
- const event=rush?'DINNER RUSH':flight?'TASTING MENU':pairingNight.current()?'PAIRING DINNER':privateEvent.current()?'PRIVATE EVENT':regionalNight.current()?regionalNight.current().name.toUpperCase():inspectionNight.current()?'INSPECTION':serviceNight.plan()?'TABLESIDE':tables.length+' TABLES';
+ const event=rush?'DINNER RUSH':flight?'TASTING MENU':pairingNight.current()?'WINE DISCOVERY':privateEvent.current()?'PRIVATE EVENT':regionalNight.current()?regionalNight.current().name.toUpperCase():inspectionNight.current()?'INSPECTION':serviceNight.plan()?'TABLESIDE':tables.length+' TABLES';
  $('night').textContent=title+' · '+event
 }
 $('venue').textContent=levels[s.l];$('rep').textContent=s.rep+(savedService?'':s.l<3?' / '+goals[s.l]:' ✦');$('sat').textContent=s.sat+'%';$('count').textContent=s.free?.length==='Endless'?((s.runDone||0)+s.done)+' / ∞':s.done+' / '+shiftSize();
@@ -213,7 +214,7 @@ function pause(){
  }
  const play=s.free;
  const context=tastingNight.pending()?'Table '+s.pending.table+' · Wine flight':serviceNight.pending()?'Table '+s.pending.table+' · Tableside service':s.pending?'Table '+s.pending.table+' · '+(s.pending.choice?'Answer review':play?.untimed?'Untimed':clock(s.pending.left??s.time)+' left'):
-  play?levels[s.l]:(dinnerRush.current()?'Dinner Rush':tastingNight.current()?'Tasting Menu':pairingNight.current()?'Wine Pairing Dinner':privateEvent.current()?privateEvent.contract(s.floor.privateEvent).name:regionalNight.current()?regionalNight.current().name+' night':inspectionNight.current()?'Critic Inspection':'Shift '+s.night)+' · '+levels[s.l];
+  play?levels[s.l]:(dinnerRush.current()?'Dinner Rush':tastingNight.current()?'Tasting Menu':pairingNight.current()?'Wine Discovery Dinner':privateEvent.current()?privateEvent.contract(s.floor.privateEvent).name:regionalNight.current()?regionalNight.current().name+' night':inspectionNight.current()?'Critic Inspection':'Shift '+s.night)+' · '+levels[s.l];
  const options=play||s.pending||privateEvent.pending()?'':'<div class="settings">'+(pairingNight.current()||regionalNight.current()?'':'<label>Questions<select onchange="s.mode=this.value;save()">'+modeOptions(s.mode)+'</select></label>')+'<label>Timer<select onchange="s.time=+this.value;save()">'+[120,90,60].map(n=>'<option value="'+n+'" '+(s.time===n?'selected':'')+'>'+n+' sec</option>').join('')+'</select></label></div>';
  const rows=[];
  if(!play&&!s.pending)rows.push(menuItem('Profile','profile(pause)','person'));
@@ -229,10 +230,10 @@ function confirmEndRun(){
  front('End Free Play?','<p>Finish this run and see your results? You won’t be able to resume this dinner.</p>',pause,'<button class="newSave" onclick="endRun()">End run</button>','Cancel')
 }
 function journalRows(shift=false){
- return s.log.filter(o=>(!shift||o.night===s.night)&&o.q&&o.options?.includes(o.a))
+ return s.log.filter(o=>(byCode.has(keyFor(o.code))||mealsByCode.has(o.code))&&(!shift||o.night===s.night)&&o.q&&o.options?.includes(o.a))
 }
 function canPractice(o){
- return !o.good&&(!(bottleCalls.type(o)||o.inspectionCheck)||starredService())&&studyLevelAllowed(byCode.get(o.code)||o)
+ return byCode.has(o.code)&&!o.good&&(!(bottleCalls.type(o)||o.inspectionCheck)||starredService())&&studyLevelAllowed(byCode.get(o.code)||o)
 }
 // Use the played topic, including the kitchen's pairing and service events.
 // Prefer an explicit regional tag to a broad heading for higher tiers.
@@ -281,9 +282,9 @@ function renderJournal(missed){
  const list=missed?wrong:rows;
  const retry=wrong.some(canPractice)?'<button class="primary" onclick="practiceMisses(false)">Retry misses</button>':'';
  folio('Study journal','<div class="sheet journalList">'+
- (wrong.some(o=>!bottleCalls.type(o)&&!o.inspectionCheck&&!canPractice(o))?'<p class=dim>Return to Le Ciel to retry missed Certified questions.</p>':'')+
+ (wrong.some(o=>!o.dish&&!bottleCalls.type(o)&&!o.inspectionCheck&&!canPractice(o))?'<p class=dim>Return to Le Ciel to retry missed Certified questions.</p>':'')+
  (wrong.some(o=>(bottleCalls.type(o)||o.inspectionCheck)&&!canPractice(o))?'<p class=dim>Return to a starred restaurant to retry service calls and guest recoveries.</p>':'')+
- (list.length?list.map(o=>`<details class="entry"><summary><span class="${o.good?'mint':'coral'}">${o.good?'✓':o.expired?'Time':'✗'}</span> ${o.occasion?celebrations.topic(o.occasion):o.name}<span class="level">${bands[o.tier]||''}${o.supplement?' · Extra':o.certified?' · Certified':''}</span><span class="preview">${o.dish&&(o.regional||pairingNight.rows.has(o.code))?o.dish+' · ':''}${o.q}</span></summary>
+ (list.length?list.map(o=>`<details class="entry"><summary><span class="${o.good?'mint':'coral'}">${o.good?'✓':o.expired?'Time':'✗'}</span> ${o.occasion?celebrations.topic(o.occasion):o.name}<span class="level">${bands[o.tier]||''}${o.supplement?' · Extra':o.certified?' · Certified':''}</span><span class="preview">${o.dish?o.dish+' · ':''}${o.q}</span></summary>
  ${o.good?'':`<p class=dim>${o.expired?'Time expired':'Your answer · '+o.choice}</p>`}
  <b class=mint>${o.a}</b><p>${pairingReason(o,o.choice)}</p></details>`).join(''):
  '<p>'+(rows.length?'All recorded questions were correct.':'Your last 60 answers will appear here. You can practice missed questions without changing your score.')+'</p>')+'</div>',retry,closeBox,retry?'Resume':'Resume service','journal',filters);journalPanes[journalTab]?.()
@@ -300,7 +301,7 @@ function practiceMisses(shift){
   misses.sort((a,b)=>rank(a)-rank(b))
  }
  const items=misses.map(o=>{
-  const row=o.dish?currentPair(o,byCode.get(o.code)):(byCode.get(o.code)||o);
+  const row=byCode.get(o.code)||o;
   return {...row,options:mix(row.options)}
  });
  if(!items.length)return;
@@ -313,9 +314,9 @@ function showPractice(){
  if(!o)return folio('Practice complete','<div class="sheet"><h3>'+right+' of '+items.length+' correct</h3><p>Your service scores are unchanged.</p></div>','',returnFromPractice,'Back to '+(shift?'shift results':'journal'),'journal');
  Studio.start(o);
  review.answered=false;
- const body='<div class="lessonQuiz"><div class="quizMeter">'+o.name+' · Untimed</div><div class="quizPrompt">'+(o.dish&&(o.regional||pairingNight.rows.has(o.code))?o.dish+' · ':'')+o.q+'</div><div class="opts lessonOptions">'+o.options.map((v,i)=>'<button class="lessonChoice" onclick="checkPractice('+i+')"><b>'+'ABCD'[i]+'</b><span>'+v+'</span></button>').join('')+'</div><div id="feedback" role="status" class="explainStudy"></div></div>';
- const next='<button id="lessonToggle" hidden onclick="switchLessonResult()">Show choices</button><button class="primary" id="lessonNext" disabled onclick="if(review?.answered){review.index++;showPractice()}">'+(index+1===items.length?'See results':'Next question')+'</button>';
- folio('Practice · '+(index+1)+' / '+items.length,body,answerPad('checkPractice',o.options)+next,returnFromPractice,back,'lesson');
+ const body='<div class="lessonQuiz"><div class="quizMeter">Review'+' · Untimed</div><div class="quizPrompt">'+(o.dish?o.dish+' · ':'')+o.q+'</div><div class="opts lessonOptions">'+o.options.map((v,i)=>'<button class="lessonChoice" onclick="checkPractice('+i+')"><b>'+'ABCD'[i]+'</b><span>'+v+'</span></button>').join('')+'</div><div id="feedback" role="status" class="explainStudy"></div></div>';
+ const next='<button id="lessonToggle" hidden onclick="switchLessonResult()">Show choices</button><button class="primary" id="lessonNext" hidden disabled onclick="if(review?.answered){review.index++;showPractice()}">'+(index+1===items.length?'See results':'Next question')+'</button>';
+ folio('Practice · '+(index+1)+' / '+items.length,body,next,returnFromPractice,back,'lesson');
  screen='practice'
 }
 function checkPractice(i){
@@ -417,7 +418,7 @@ function score(outcome,item){
  s.rep=Math.max(0,s.rep+({correct:3,wrong:-5,timeout:-6})[outcome]+extra);
  s.sat=shiftSatisfaction();
  if(priorHonors)trackMilestones(priorHonors,item,s.record.shift);
- if(item&&outcome!=='correct')academy.missed(item);
+ if(item&&!item.dish&&outcome!=='correct')academy.missed(item);
  hud()
 }
 function fired(){return !savedService&&s.done>=shiftSize()&&s.sat<minimumSat}
@@ -439,12 +440,12 @@ const o=s.pending;
 if(!o||o.choice||serviceNight.pending()||tastingNight.pending())return;
 recordAnswer(o,i);
 if(o.expired){
- s.pending=null;closeBox();say('Time expired · −6 rep · Review in Academy',4);
+ s.pending=null;closeBox();say(o.dish?'Time expired · −6 rep · See journal':'Time expired · −6 rep · Review in Academy',4);
  save();return
 }
 save();feedback()}
 function canServeAfterAnswer(){
- return (s.l>0||!!s.free)&&!!s.pending?.choice&&calls.length>0&&!privateEvent.pending()
+ return !!s.pending?.choice&&calls.length>0&&!privateEvent.pending()
 }
 function quickGuest(){
  return !!s.free?.quick&&!calls.length&&s.done<shiftSize()
@@ -494,7 +495,7 @@ function locateCall(t){
 function createCall(t,p){
 const pour=tastingNight.step(p);
 t.flight=!!pour;
-if(!p.heldQuestion&&!tastingNight.early(pour))reservePairing(p);
+
 // Back leaves the player beside the calling table. Wait for a deliberate
 // tap, or for the player to walk away and approach the table again.
 t.justLeft=!!p.heldQuestion&&near(player.x,player.y,t);
@@ -692,7 +693,7 @@ for(let i=calls.length-1;i>=0;i--){
  if(held&&!t.flight&&!t.tableside){
   held.left=0;recordAnswer(held,-1);
   if(s.pending)s.pending.lost='A party left · −6 rep';
-  save();say('Time expired · −6 rep · Review in Academy',4);continue
+  save();say(held.dish?'Time expired · −6 rep · See journal':'Time expired · −6 rep · Review in Academy',4);continue
  }
  if(tastingNight.expire(t.party)){
   save();say('The manager covered a pour',3);continue
@@ -2374,11 +2375,13 @@ function ask(t){
  if(p?.phase!=='calling')return;
  p.phase='asking';celebrations.clearNotice();say('',0);path=[];target=null;remove(t);
  if(p.heldQuestion){
-  s.pending=p.heldQuestion;delete p.heldQuestion;
+  const held=p.heldQuestion,valid=servedRequest(held,p);
+  s.pending=held===valid?held:{...valid,guest:seatedSpeaker(p),table:p.i+1,options:mix(valid.options)};
+  delete p.heldQuestion;
   s.pending.left=t.left;
   save();showQ();return
  }
- const q=tastingNight.early(tastingNight.step(p))?{pourOnly:true}:question(p);
+ const q=tastingNight.step(p)?{pourOnly:true}:question(p);
  s.pending={...q,tierSlotFixed:true,table:t.i+1,left:t.left,guest:seatedSpeaker(p)};
  save();showQ(true)
 }
@@ -2405,7 +2408,7 @@ function guestReply(o){
  if(o.occasion)return celebrations.reply(o);
  const good=o.good;
  const lines=o.dish
-  ?good?['That sounds delicious. I’ll try it.','Perfect. Let’s go with that.','That sounds like a great match.']:['Is there another pairing you’d suggest?','Hmm. What else might go with this?','I’m not sure about that pairing.']
+  ?good?['That sounds delicious. I’ll try it.','Perfect. Let’s go with that.','That sounds like a great match.']:['What else would you suggest?','Hmm. What else might go with this?','I’m not sure about that pairing.']
   :good?['Ah, that makes sense. Thank you!','Exactly what I wanted to know. Thanks!','Oh, I see! Thanks for explaining.','That helps a lot. Thank you.','Now I understand. Thanks!']
        :['Hmm. Are you sure about that?','Really? I thought it was different.','Could you double-check that for me?','That doesn’t sound quite right.'];
  return lines[(o.guest.look+o.table+(o.night||0))%lines.length]
@@ -2431,11 +2434,12 @@ function optionList(o){
   (o.tips?'<small>'+o.tips[i]+'</small>':'')+'</span></button>').join('')+'</div>'
 }
 function courseLabel(o){
- if(o.inspectionCheck)return '<div class="topic"><span>Service check '+o.inspectionCheck+' / 2</span><span>'+bands[o.tier]+' · CMS Intro</span></div>';
+ if(o.dish)return '<div class="topic"><span>Food pairing</span><span>Table '+tableDigits(o.table)+' · '+(o.courseLabel||'Dinner')+'</span></div>';
+ if(o.inspectionCheck)return '<div class="topic"><span>Service check '+o.inspectionCheck+' / 2</span><span>'+bands[o.tier]+' · Foundations</span></div>';
  const key=bottleCalls.type(o);
  if(key)return '<div class="topic"><span>'+celebrations.badge(key)+bottleCalls.label(key)+'</span><span>'+o.prompt+'</span></div>';
- const topic=o.occasion?celebrations.badge(o.occasion)+(o.regular?'Regular · '+guestBook.name(o.regular):celebrations.topic(o.occasion)):o.name;
- return '<div class="topic"><span>'+topic+'</span><span>'+bands[o.tier]+' · '+(o.supplement?'Extra':o.certified?'CMS Certified':'CMS Intro')+'</span></div>'
+ const topic=o.occasion?celebrations.badge(o.occasion)+(o.regular?'Regular · '+guestBook.name(o.regular):celebrations.topic(o.occasion)):'Guest question';
+ return '<div class="topic"><span>'+topic+'</span><span>'+bands[o.tier]+' · '+(o.supplement?'Extra':o.certified?'Advanced':'Foundations')+'</span></div>'
 }
 function response(o){
  const right=o.good,mark=right?'✓':'×',answered=o.options.indexOf(o.choice),key=o.options.indexOf(o.a);
@@ -2462,21 +2466,22 @@ function showQ(fresh=false){
  box.dataset.mood='asking';
  const timer='<span id="live" role="timer"></span>';
  const clockControl='<button class="holdClock" aria-label="Pause game" aria-describedby="live" onclick="pause()">'+timer+'</button>';
- const rail='<div class="serviceRail"><h2 id="dialogTitle" tabindex="-1" autofocus><svg viewBox="0 0 15 22" aria-hidden="true" shape-rendering="crispEdges">'+$('brand').innerHTML+'</svg><span>Table '+tableDigits(o.table)+'</span></h2>'+
-  clockControl+'<div id="waiting" aria-label="Service status"><span id="queueNote"></span><span id="queueTime" hidden>T<span id="nextTable" class="tableDigits"></span> · <time id="nextCountdown"></time></span></div></div>';
- const leave='<button class="leave questionBack" aria-label="Back to the floor" onclick="backToFloor()">Back</button>';
+ const leave='<button class="leave questionBack" aria-label="Back to the floor" onclick="backToFloor()">‹ Back</button>';
+ const rail='<div class="serviceRail">'+leave+'<div class="myTable"><h2 id="dialogTitle" tabindex="-1" autofocus><svg viewBox="0 0 15 22" aria-hidden="true" shape-rendering="crispEdges">'+$('brand').innerHTML+'</svg><span>Table '+tableDigits(o.table)+'</span></h2>'+
+  clockControl+'</div><div id="waiting" aria-label="Service status"><span id="queueNote"></span><span id="queueTime" hidden>T<span id="nextTable" class="tableDigits"></span> · <time id="nextCountdown"></time></span></div></div>';
  const speaker='<div class="guestScene"><canvas id="speaker" width="416" height="80" role="img" aria-label="'+portraitLabel(o)+'"></canvas></div>';
  const bottle=bottleCalls.type(o);
  const bubble='<div class="speech" onclick="this.classList.add(\'instant\')">'+questionText(bottle?o.voice:o.q,fresh&&!o.choice)+
   (bottle?'<div class="meal checkNote"><span>'+o.check+'</span></div>':'')+
   (o.dish?'<div class="meal">'+dishIcon(o.guest.plate)+'<span>'+(tastingNight.current()?'Course '+(partyAt(o.table-1).course+1)+' · '+o.guest.plate:o.dish)+'</span></div>':'')+'</div>';
- const body='<div class="conversationBody'+(bottle?' partyQuestion bottleCheck '+bottle:o.occasion?' partyQuestion':'')+'"><div id="replies" class="readingPane" tabindex="0">'+courseLabel(o)+optionList(o)+'</div>'+
+ const body='<div class="conversationBody'+(bottle?' partyQuestion bottleCheck '+bottle:o.occasion?' partyQuestion':'')+'"><div id="replies" class="readingPane" tabindex="0">'+listNotes(o)+optionList(o)+'</div>'+
   '<div id="verdict" class="readingPane" tabindex="0" role="status" hidden></div></div>';
- const footer='<div class="actionBar">'+leave+answerPad('answer',o.options)+
+ // Keep the exact Serve next hit area free of answer controls on the next turn.
+ const footer='<div class="actionBar">'+courseLabel(o)+
   '<div id="afterAnswer" hidden><button id="seeOptions" onclick="reviewAnswer()">Show choices</button>'+
   '<button id="returnFloor" aria-label="Back to the floor" hidden onclick="resume()">Back</button>'+
   '<button id="continueService" class="gold" onclick="resume(true)">Back to the floor</button></div></div>';
- modal(o.name,rail+speaker+bubble+body+footer,'q');
+ modal(o.name,speaker+bubble+rail+body+footer,'q');
  if(o.choice)feedback();else live()
 }
 function reviewAnswer(){
@@ -2502,7 +2507,7 @@ function feedback(){
  $('replies').hidden=true;
  const next=canServeAfterAnswer()?priorityTable():null,advance=!!next||quickGuest();
  $('waiting').hidden=!next;
- box.querySelector('.answerPad').hidden=true;
+ box.querySelector('.actionBar .topic').hidden=true;
  $('afterAnswer').hidden=false;
  $('afterAnswer').classList.toggle('hasNext',advance);
  $('returnFloor').hidden=!advance;
@@ -2886,7 +2891,7 @@ const guestPortrait=(()=>{
    g.translate(208,0);
    if(o.occasion)occasionArt.festoon(o.occasion);
    diner(o.guest,expression,t,still,pose);
-   linen(s.l,o.guest.plate,bottleCalls.type(o)?o:null,o.dish&&pairingNight.current()?pairingNight.glass(o):null);
+   linen(s.l,o.guest.plate,bottleCalls.type(o)?o:null,o.dish?(o.good?o.glass:'empty'):null);
    const flick=pose.flick;
    oval(-47,48,2,3,'#ffb335');r(-47+flick,43,1,6,ivory);r(-48,47,3,3,white);
    glow(-47,49,22+flick*2);

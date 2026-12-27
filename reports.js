@@ -4,8 +4,8 @@ const Studio = (()=>{
  const native=typeof Blu!=='undefined';
  const platform=native?'ios':'web',policy='somm-1';
  const base='https://sommulator-feedback-bluviii.sableoatcake2048.chatgpt.site';
- const edition=native?String(phoneBank.version):'Web 129';
- const build=native?Blu.build:'Web 130';
+ const edition=String(phoneBank.version);
+ const build=native?Blu.build:'Web 131';
  const key='sommConsentV1', queueKey='sommOptInCountsV1',prefix='sommVoteV1.';
  function get(k){try{return (native?Blu.storage:localStorage).getItem(k)}catch{return null}}
  function set(k,v){try{const store=native?Blu.storage:localStorage;
@@ -118,6 +118,7 @@ const Studio = (()=>{
    return '<section id="sommSharing"><h3>Gameplay statistics</h3><p>'+info+'</p><button type="button" role="switch" class="sommSwitch" aria-checked="'+enabled+'" onclick="Studio.choose(!Studio.enabled)">Share statistics <b>'+(enabled?'On':'Off')+'</b></button><p>Turning this off discards unsent statistics. You can still send feedback separately.</p>'+privacy()+'</section>'
  }
  function setup(){
+   if(document.documentElement.hasAttribute("data-opening"))return;
    if(consent!==policy&&consent!=='no'){
      const wrap=document.createElement('section');wrap.id='sommSetup';wrap.setAttribute('aria-labelledby','shareTitle');
      wrap.innerHTML='<div class="setupInner"><img alt="" src="BlueFox.png"><div class="setupLabel">BLUVIII STUDIOS</div><h1 id="shareTitle">Help improve Sommulator</h1><p>'+info+'</p><p>Either choice gives you the same game. Question feedback is separate.</p>'+choices()+(native?'<small>Read the privacy details in Settings.</small>':privacy())+'</div>';
