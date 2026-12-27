@@ -1874,10 +1874,6 @@ body.contrast #box .academyQuiz .lessonChoice{border-color:#d4a28d}
 #box .mapTools #mapCenter{font-size:15px}
 #box .atlasGuide .atlasClue{font:18px/1.35 Georgia,serif;margin:14px 0}
 #box .atlasSmall{color:var(--note);font-size:14px;margin:4px 0 10px}
-.placeGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
-#box .atlasIndex h3{margin-top:12px}
-#box .placeGrid .mapLink{display:flex;align-items:center;gap:9px;padding:8px 10px;text-align:left;font-size:15px;line-height:1.15;border-radius:4px;background:#2b2035;border-color:#695066;min-height:46px}
-.mapLink em{margin-left:auto;font:700 21px Georgia;color:var(--shine)}
 .terrain{border:2px solid #c08d58;background:#ffedc6;padding:14px;margin:16px 0;color:#3d1d2b;box-shadow:inset 0 0 0 3px #fbde9c}
 .terrain .kicker{color:#88213d;display:block;margin-bottom:6px}
 .terrain>div+div{display:grid;grid-template-columns:64px 1fr;gap:7px;padding:6px 0;border-top:1px solid #dcbd87}
@@ -1901,7 +1897,6 @@ body.contrast #box .academyQuiz .lessonChoice{border-color:#d4a28d}
 #box .resultMap small{display:block;font:14px/1.4 system-ui;letter-spacing:0;margin-top:3px;color:var(--note)}
 body.largeText #box .atlasGuide :is(.atlasClue,.terrain),body.largeText #box .mapFeedback{font-size:19px}
 @media(max-width:360px){
- #box .placeGrid .mapLink{gap:6px;padding:7px;font-size:14px}
  #box .mapTools>div{gap:4px}
  #box[data-page=atlas] .folioDock .folioBase>.folioActions:has(button+button) button{padding-inline:3px;font-size:14px}
  #box[data-page=atlas] .resultMap{gap:8px;padding:9px}
@@ -3971,17 +3966,27 @@ body.contrast #box .cellarSwitcher button{border-color:#e5ad72}
  #box .cellarWallet{font-size:14px}
 }
 
-/* Local grape directory. Keep the map and existing touch controls independent. */
-#box #grapeLookup{margin:7px 0 12px;border:1px solid #806374;border-radius:8px;background:#291f30;overflow:hidden}
-#box #grapeLookup summary{padding:12px 14px;min-height:44px;font-weight:650;color:var(--shine);cursor:pointer}
-#box #grapeLookup :is(input,select){display:block;width:calc(100% - 20px);max-width:calc(100% - 20px);min-width:0;margin:0 10px 10px;min-height:44px;padding:9px 10px;border:1px solid #88677f;border-radius:6px;background:#3c2b40;color:#fff6df;font:16px/1.25 system-ui;text-overflow:ellipsis}
-#box #grapeLookup [hidden]{display:none}
-#box #grapeTerm::placeholder{color:#d8c8ce}
-#box #grapeMatches:not(:empty){margin:0 10px 10px}
-#box #grapeMatches .mapLink span,#box .placeGrid .mapLink span,#box .onMap{overflow-wrap:anywhere;min-width:0}
-#box #grapeMatches .mapLink{min-height:44px}
-#box .onMap{display:flex;align-items:center;color:#b1e3cd;font-size:15px;padding:8px 9px}
+/* The map is the only place picker. The page below it is for reading. */
+#box[data-page=atlas] .placeHeader>div{min-height:clamp(61px,17vw,82px);padding-block:9px}
+#box[data-page=atlas] .placeHeader h3{font-size:clamp(22px,6vw,30px);overflow-wrap:anywhere}
+#box .atlasGuide{overflow-wrap:anywhere}
+#box .atlasGuide .atlasFocus{margin:13px 0 -5px;color:var(--shine)}
+#box .atlasGuide .atlasClue{margin:13px 0 12px;line-height:1.35;color:var(--paper)}
 #box .localGrapes{margin:0 0 13px;font:15px/1.42 system-ui;color:#e6dad3}
 #box .localGrapes b{color:#9bdfc1;margin-right:4px}
-#box .placeGrid.outerMap{margin-top:10px;grid-template-columns:1fr}
-#box .outerMap .mapLink{background:transparent;color:#a2d8c9;min-height:44px;border-color:#68526a}
+#box .atlasNotes{margin:0 0 14px;padding:0}
+#box .atlasNotes>div{border-top:1px solid var(--rule);padding:10px 0}
+#box .atlasNotes dt{font:bold 17px/1.2 Georgia,serif;color:var(--shine)}
+#box .atlasNotes dd{margin:3px 0 0;color:#e2d5d1;font:15px/1.35 system-ui}
+#box .atlasGuide .terrain{border:1px solid #644453;border-radius:9px;background:#362435;box-shadow:none;color:#ffefdc;padding:12px 14px 6px;margin:12px 0 14px;font:15px/1.35 system-ui}
+#box .atlasGuide .terrain .kicker{color:var(--shine);margin:0 0 9px}
+#box .atlasGuide .terrain>div+div{border-color:#5d4351;padding:8px 0;grid-template-columns:4.3em 1fr}
+#box .atlasGuide .terrain b{font-weight:600;color:#9bdfc1}
+#box[data-page=bankPractice] .lessonQuiz .geoPrompt{padding:10px 12px;margin:8px 0 12px;border-radius:6px;font:700 18px/1.3 Georgia,serif}
+#box[data-page=bankPractice] #bankOptions{grid-template-columns:1fr}
+#box[data-page=bankPractice] .pinChoices{display:flex;gap:8px;margin-top:8px}
+#box[data-page=bankPractice] .pinChoices button{flex:1;justify-content:center;min-width:44px}
+#box[data-page=bankPractice] .pinHint{margin:10px 0;text-align:center}
+#box[data-page=bankPractice] .mapRim+#bankOptions>strong{margin-top:12px}
+#box[data-page=bankPractice] #bankOptions p{margin:4px 0 8px;line-height:1.4}
+body.largeText #box .atlasNotes dd,body.largeText #box .atlasGuide .terrain,body.largeText #box .localGrapes{font-size:18px}

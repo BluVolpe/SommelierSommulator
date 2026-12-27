@@ -1544,7 +1544,7 @@ const atlasMap=(()=>{
   else labels.innerHTML=boxes.map(({x,y,w,h,point:p})=>'<button class="pinLabel '+(p.mark||'')+(p.letter?' letterPin':'')+'" data-stop="'+p.place.id+'" style="left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px;font-size:'+(p.letter?17:fz)+'px" '+(feedback||p.frozen?'disabled ':'')+'aria-label="'+esc(p.access||p.label)+'">'+esc(p.label)+'</button>').join('');
   active.boxes=boxes;active.font=fz;active.viewKey=viewKey;
   if(!quiz){
-   $('zoomOut').disabled=v.zoom<=1.001;$('zoomIn').disabled=v.zoom>=7.99;
+   $('zoomOut').disabled=!node.id&&v.zoom<=1.001;$('zoomIn').disabled=v.zoom>=7.99;
    $('mapCenter').setAttribute('aria-label',v.zoom===1?'Fit map':'Fit map, zoom '+v.zoom.toFixed(1)+' times');
    $('mapCenter').disabled=v.zoom===1
   }
@@ -1566,7 +1566,17 @@ const atlasMap=(()=>{
  function zoom(factor,x,y){
   if(!active||active.waiting||active.quiz)return;
   const {v}=active;
-  if(x==null)revealMap();
+  if(x==null){
+   revealMap();
+   // Button zoom should keep at least one existing dot on screen.
+   // Pinches and pointer zoom always respect the chosen anchor.
+   if(factor>1&&active.points.length){
+    const near=active.points.slice().sort((a,b)=>Math.hypot(a.u-v.w/2,a.r-v.h/2)-Math.hypot(b.u-v.w/2,b.r-v.h/2))[0];
+    if(Math.abs(near.u-v.w/2)*factor>v.w/2-5||Math.abs(near.r-v.h/2)*factor>v.h/2-5){
+     x=near.u;y=near.r
+    }
+   }
+  }
   transform(factor,x??v.w/2,y??v.h/2);draw()
  }
  function clampView(){
@@ -1768,44 +1778,34 @@ const atlasMap=(()=>{
 })();
 ;
 /* atlas.js */
-// The Atlas uses the current map as the entire question bank for a round.
-// Only the number of correct first attempts in finished rounds is retained.
-// Do not count a retry, re-opening results or returning from a map visit.
+// One geographic selection drives the markings, notes and entire round.
 const atlas=(()=>{
- const {entries,places,area,countries}=atlasGuide;
+ const {entries,places,area,countries,ancestors}=atlasGuide;
  const esc=subjectLabel,root=entries[0],parent=a=>places.get(a.parent);
- const tracks=['Locate','Identify','Compare','Place the pin'];
- let here=root,onExit,round,trail=[],panel='map',quizBase;
- const button=(text,fn,cl='',disabled=false)=>'<button class="'+cl+'" onclick="atlas.'+fn+'" '+(disabled?'disabled':'')+'>'+text+'</button>';
- let serviceView=false;
+ const paths=entries.map(ancestors);
+ const branches=entries.map(a=>entries.filter(p=>p!==a&&paths[p.id].includes(a)));
+ // When two pins are compared, the wider area in their metadata is
+ // context. For single-place lessons keep every required tag.
+ const geography=poolFor('Atlas').map(row=>{
+  const tags=(row.places||[]).map(n=>places.get(n));
+  if(tags.some(t=>!t))return {row,tags:[]};
+  const ends=tags.filter(t=>!tags.some(p=>p!==t&&paths[p.id].includes(t)));
+  return {row,tags:ends.length>1?ends:tags}
+ });
+ let here=root,onExit,trail=[],serviceView=false;
  function open(back,name,fromService=false){
   serviceView=fromService;
-  onExit=back||academy.returnPage();trail=[];quizBase=null;
+  onExit=back||academy.returnPage();trail=[];
   renderPlace(places.get(name)?.id??0)
  }
- function close(){serviceView=false;atlasMap.release(true);trail=[];round=quizBase=null;onExit()}
- // Keep the camera and scroll position, without keeping a detached canvas.
- function capture(snap=atlasMap.snapshot()){
-  const restore=rememberPane(),node=here;
-  const search=$('grapeLookup')?.open?[$('grapeTerm').value,$('grapePick').value]:null;
-  const score=panel==='results'?{round,origin:quizBase}:null;
-  return ()=>{
-   here=node;
-   if(score){round=score.round;quizBase=score.origin;results()}
-   else {
-    renderPlace(node.id,snap);
-    if(search){
-     $('grapeLookup').open=true;
-     $('grapeTerm').value=search[0];
-     filterGrapes(search[0],search[1])
-    }
-   }
-   restore()
-  }
+ function close(){serviceView=false;atlasMap.release(true);trail=[];onExit()}
+ function capture(){
+  const restore=rememberPane(),node=here,snap=atlasMap.snapshot();
+  return ()=>{renderPlace(node.id,snap);restore()}
  }
  function returnMap(){
-  const restore=capture(),steps=trail.slice(),exit=onExit;
-  return ()=>{trail=steps;onExit=exit;restore()}
+  const restore=capture(),steps=trail.slice(),exit=onExit,service=serviceView;
+  return ()=>{trail=steps;onExit=exit;serviceView=service;restore()}
  }
  function goBack(){
   const previous=trail.pop();
@@ -1816,23 +1816,17 @@ const atlas=(()=>{
   return '<div class="mapRim"><div id="atlasPane" class="'+(quiz?'testMap':'')+'"><canvas id="atlasCanvas" aria-label="Map of '+esc(a.name)+', north at the top" role="img" width="252" height="'+height(a)+'"></canvas><div id="pinLayer"></div></div></div>'
  }
  function header(a){
-  const pre=a.id?parent(a).name:countries.length+' countries · '+186+' locations';
-  return '<div class="placeHeader"><canvas id="atlasScene" width="252" height="54" aria-hidden="true"></canvas><div><span class="kicker">'+esc(pre)+'</span><h3>'+esc(a.id?a.name:'Wine country')+'</h3></div></div>'
+  const pre=a.id?parent(a).name:countries.length+' countries · '+(entries.length-1)+' places';
+  return '<div class="placeHeader"><canvas id="atlasScene" width="252" height="54" aria-hidden="true"></canvas><div><span class="kicker">'+esc(pre)+'</span><h3>'+esc(a.name)+'</h3></div></div>'
  }
  function zoomTools(){
-  return '<div class="mapTools"><button id="mapNames" aria-pressed="true" onclick="atlasMap.names()">Hide labels</button><div><button aria-label="Zoom out" id="zoomOut" onclick="atlasMap.zoom(0.625)">−</button><button aria-label="Fit map" id="mapCenter" onclick="atlasMap.zoom(0)">Fit</button><button aria-label="Zoom in" id="zoomIn" onclick="atlasMap.zoom(1.6)">+</button></div></div>'
+  return '<div class="mapTools"><button id="mapNames" aria-pressed="true" onclick="atlasMap.names()">Hide labels</button><div><button aria-label="Zoom out" id="zoomOut" onclick="atlas.out()">−</button><button aria-label="Fit map" id="mapCenter" onclick="atlasMap.zoom(0)">Fit</button><button aria-label="Zoom in" id="zoomIn" onclick="atlasMap.zoom(1.6)">+</button></div></div>'
  }
- function row(a){
-  return button('<span>'+esc(a.name)+'</span><em aria-hidden="true">›</em>','visit('+a.id+')','mapLink')
+ function out(){
+  if(atlasMap.snapshot()?.view.zoom>1||!here.id)return atlasMap.zoom(.625);
+  if(trail.at(-1)?.from===parent(here))return goBack();
+  visit(parent(here).id)
  }
- function destinations(a,scope){
-  const zoomed=scope.view.zoom>1;
-  const items=zoomed?scope.pins.filter(p=>p!==a):!a.id?countries:a.children;
-  if(!items.length)return '';
-  const title=zoomed?'Places in view':!a.id?'Choose a country':a.grapes?'Explore nearby':'Choose a destination';
-  return '<h3>'+title+'</h3><div class="placeGrid">'+items.map(row).join('')+'</div>'
- }
- const indexKey=scope=>scope.view.zoom>1?scope.pins.map(p=>p.id).join('/'):'fit';
  function cellarNotes(a){
   const ids=[...a.ids,...a.children.flatMap(t=>t.ids)];
   if(!ids.length)return '';
@@ -1841,141 +1835,197 @@ const atlas=(()=>{
    return '<details class="atlasBottle"><summary>'+esc(w.label)+'</summary><p>'+esc(w.grape)+' · '+esc(w.style)+'</p><p>'+esc(w.fruit[0].toUpperCase()+w.fruit.slice(1))+'</p></details>'
   }).join('')
  }
- // Index by variety, independent of the ranked question pools.
- const foldGrape=s=>s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/ß/g,'ss').replace(/[^a-z0-9]/g,'');
- const lookup=atlasGuide.directory.map(([name,names,synonyms],i)=>({
-  name,i,terms:foldGrape(name+' '+synonyms),nodes:names.map(n=>places.get(n))
- }));
- // Wine names point to the same places as the study guide. No new pins or quiz content.
- const wineIndex=phoneBank.directory;
- for(const item of [...wineIndex.labels,...phoneBank.locations.map(name=>({name,areas:[name],aliases:[],guide:'',...wineIndex.context[name]}))]){
-  const nodes=item.areas.map(p=>places.get(p));
-  const terms=foldGrape([item.name,...item.aliases].join(' '));
-  const shared=lookup.find(x=>x.name===item.name && x.nodes.length===nodes.length && x.nodes.every(n=>nodes.includes(n)));
-  if(shared){shared.terms+=' '+terms;shared.guide=item.guide}
-  else lookup.push({name:item.name,i:lookup.length,terms,nodes,guide:item.guide});
+ function localWines(a){
+  const {labels,context}=phoneBank.directory,labelsHere=labels.filter(x=>x.areas.includes(a.name));
+  const note=context[a.name]?.guide;
+  return (note&&note!==a.clue?'<p class="atlasSmall">'+esc(note)+'</p>':'')+(labelsHere.length?'<details class="atlasAbout"><summary>Wine labels ('+labelsHere.length+')</summary>'+
+   labelsHere.map(x=>'<p><b>'+esc(x.name)+'</b><br>'+esc(x.guide)+'</p>').join('')+'</details>':'')
  }
- // Regional comparisons have their own lookup, with no borrowed location.
- for(const [name,note] of Object.entries(wineIndex.comparisons||{})){
-  const terms=foldGrape([name,note.country,note.region,...note.aliases].join(' '));
-  lookup.push({name,i:lookup.length,terms,nodes:[],guide:note.region+' · '+note.guide});
- }
- function localWines(place){
-  const labels=wineIndex.labels.filter(x=>x.areas.includes(place.name));
-  const note=wineIndex.context[place.name]?.guide;
-  return (note?'<p class="atlasSmall">'+esc(note)+'</p>':'')+(labels.length?'<details class="atlasAbout"><summary>Wine labels ('+labels.length+')</summary>'+
-   labels.map(x=>'<p><b>'+esc(x.name)+'</b><br>'+esc(x.guide)+'</p>').join('')+'</details>':'')
- }
- function filterGrapes(term,pick=''){
-  const q=foldGrape(term),matches=lookup.filter(x=>!q||x.terms.includes(q));
-  const el=$('grapePick');
-  el.hidden=!matches.length;
-  el.innerHTML='<option value="">'+(q?'Choose a match':'Browse all '+lookup.length)+'</option>'+matches.map(x=>'<option value="'+x.i+'">'+esc(x.name)+'</option>').join('');
-  el.value=matches.some(x=>String(x.i)===pick)?pick:matches.length===1?String(matches[0].i):'';
-  showGrape(matches.length)
- }
- function showGrape(count){
-  const id=$('grapePick').value,sel=id===''?null:lookup[+id];
-  $('grapeMatches').innerHTML=sel?(sel.guide?'<p class="atlasSmall">'+esc(sel.guide)+'</p>':'')+'<div class="placeGrid">'+sel.nodes.map(p=>p===here?'<span class="onMap">'+esc(p.name)+' · here</span>':row(p)).join('')+'</div>':
-    count===0?'<p class="atlasSmall">No matches. Try a shorter spelling.</p>':''
- }
- function initLookup(){
-  $('grapeTerm').oninput=e=>filterGrapes(e.target.value);
-  $('grapePick').onchange=()=>showGrape();
-  filterGrapes('')
- }
- function guide(a,scope){
+ function guide(scope){
+  const {focus:a,pins,zoomed}=scope;
+  if(!pins.length)return '<p class="atlasClue">No places in view. Drag the map or tap Fit to bring the pins back.</p>';
   const r=area(a);
+  const local=a.localGrapes?.map(n=>n.split(' / ')[0]).join(' · ');
+  const caption=zoomed&&a!==here?'<h3 class="atlasFocus">'+esc(a.name)+'</h3>':'';
   const bio=r?'<section class="terrain"><div class="kicker">'+esc(r.name)+' · Field notes</div>'+
    [['Grapes',r.grapes],['Climate',r.climate],['Soils',r.soil],['Styles',r.style]].map(([k,v])=>'<div><b>'+k+'</b><span>'+esc(v)+'</span></div>').join('')+'</section>':'';
-  const search='<details id="grapeLookup"><summary>Find a grape or wine</summary><input type="search" id="grapeTerm" placeholder="Grape, wine or place" aria-label="Search grapes, wines and origins" autocomplete="off" autocorrect="off" enterkeyhint="search"><select id="grapePick" aria-label="Choose a match"></select><div id="grapeMatches" aria-live="polite"></div></details>';
-  const parentLink=a.id&&parent(a).id?'<div class="placeGrid outerMap">'+button('<span>View '+esc(parent(a).name)+'</span><em aria-hidden="true">›</em>','visit('+parent(a).id+')','mapLink')+'</div>':'';
-  const local=a.localGrapes?'<p class="localGrapes"><b>Look for</b> '+a.localGrapes.map(n=>esc(n.split(' / ')[0])).join(' · ')+'</p>':'';
-  return '<div class="sheet atlasGuide">'+search+'<p class="atlasClue">'+esc(a.clue)+'</p>'+local+localWines(a)+'<div class="atlasIndex" id="atlasIndex">'+destinations(a,scope)+'</div>'+parentLink+
-   (!serviceView&&practiceAreas.includes(a.name)?menuGroup([flashcards.mapLink(a),academy.areaLink(a)]):!serviceView&&phoneBank.locations.includes(a.name)?'<p class="atlasSmall">No local guest lessons yet. Explore the map or try the world quiz.</p>':'')+bio+cellarNotes(a)+
-   '<details class="atlasAbout"><summary>About the map</summary><p>Tap a name to open a place. Tap overlapping pins for a closer look. Pinch or use + to zoom, then drag in any direction. Swipe outside the map to scroll the page. Fit restores the map. Local quizzes stay in the selected place. Choose the world quiz for a wider set.</p>'+
-   '<p>Pins mark representative locations. The drawings of estates, peaks and vines are decorative. Official wine zones can cover much larger areas and overlap.</p>'+
-   '<p>Pins show representative locations. Boundaries are approximate. The Santorini coastline is simplified. Physical geography and country outlines from Natural Earth via World Atlas and sane-topojson. Some smaller waterways and islands are omitted at this scale.</p></details></div>'
+  const placesHere=pins.filter(p=>p!==a);
+  const around=(!r||placesHere.length<=4)&&placesHere.length?'<dl class="atlasNotes">'+
+    placesHere.map(p=>'<div><dt>'+esc(p.name)+'</dt><dd>'+esc(p.clue)+'</dd></div>').join('')+'</dl>':'';
+  const lead=a.id?a.clue:'Tap a place on the map to explore its wines. Zoom in to narrow your quiz.';
+  return caption+'<p class="atlasClue">'+esc(lead)+'</p>'+
+   (local?'<p class="localGrapes"><b>Look for</b> '+esc(local)+'</p>':'')+
+   bio+around+localWines(a)+cellarNotes(a)+
+   (!serviceView&&practiceAreas.includes(a.name)?menuGroup([flashcards.mapLink(a),academy.areaLink(a)]):'')+
+   '<details class="atlasAbout"><summary>About the map</summary><p>Tap a label or pin to explore. Pinch or use + to zoom, then drag to move. Fit restores the current area. At full size, − takes you up a level. Swipe outside the map to read more.</p>'+
+   '<p>Quizzes use the current area and the places inside it. Zooming in limits questions to places in view. Return to World and tap Fit for a worldwide round.</p>'+
+   '<p>Pins mark representative locations. Boundaries are approximate. The Santorini coastline is simplified. Physical geography and country outlines from Natural Earth via World Atlas and sane-topojson. Some smaller waterways and islands are omitted at this scale.</p></details>'
  }
  function visit(id,group){
   let next=entries[id],snap;
   if(!next)return;
   if(group){
-   // At world scale, even maximum zoom can leave three towns on one
-   // dot. Use their shared area as the base and preserve Back and Fit.
    const current=atlasMap.snapshot(),region=parent(next);
-   const base=here.children.length&&group.every(p=>parent(p)===region)?region:here;
+   const base=group.every(p=>parent(p)===region)?region:here;
    const view=closeView(fitView(base),group,8);
    if(base!==here||view.zoom>current.view.zoom){
     next=base;snap={id:base.id,view,hidden:current.hidden}
    }
   }
-  if(panel==='map'&&next===here&&!snap)return;
-  trail.push(capture());
+  if(next===here&&!snap)return;
+  trail.push(Object.assign(capture(),{from:here}));
   if(trail.length>48)trail.shift();
   renderPlace(next.id,snap)
  }
- function pinsFor(a){
-  if(a.children.length)return a.children;
-  const fx=Math.cos(a.y*Math.PI/180);
-  return parent(a).children.filter(b=>Math.abs(b.y-a.y)<a.span*.37&&Math.abs(b.x-a.x)*fx<a.span*.46)
- }
+ const pinsFor=a=>a.children.length?a.children:[a];
  const fitView=a=>atlasArt.view(a,252,height(a),pinsFor(a));
  const flag=a=>({place:a,label:a.name,color:'#d33f50',frozen:a===here});
- // Use the same projected points for drawing, hit testing and starting a quiz.
- // A pinch can isolate a branch without ever tapping its label. Reveal its
- // visible children in place, keeping the exact extent of the player's map.
- function scopeFor(node,view){
-  let level=pinsFor(node),title=node.name;
-  const visible=p=>atlasMap.inFrame(view,p);
-  let pins=level.filter(visible);
-  if(view.zoom>1&&node.children.length){
-   while(pins.length<=1&&level.length){
-    const deeper=(pins.length?pins:level).flatMap(p=>p.children);
-    const found=deeper.filter(visible);
-    if(found.length){
-     pins=found;
-     title=pins.every(p=>p.parent===pins[0].parent)?pins[0].parent:node.name
-    }else if(pins.length)break;
-    level=deeper
-   }
-  }
-  return {node,view,title,pins}
+ const distance=(v,a,b)=>Math.hypot((a.x-b.x)*v.f,a.y-b.y)*v.scale;
+ function closeView(v,pins,limit=Infinity){
+  const xs=pins.map(p=>p.x),ys=pins.map(p=>p.y);
+  const left=Math.min(...xs),right=Math.max(...xs),bottom=Math.min(...ys),top=Math.max(...ys);
+  const x=(left+right)/2,y=(bottom+top)/2;
+  const closest=Math.min(...pins.flatMap(a=>pins.filter(b=>b!==a).map(b=>distance(v,a,b))));
+  // Fit the group with room for markers, even on a single line of latitude.
+  const width=(right-left)*v.f*v.scale,height=(top-bottom)*v.scale;
+  const factor=Math.min(limit,28/closest,(v.w-32)/width,(v.h-32)/height);
+  if(factor<=1)return v;
+  return {...v,x,y,scale:v.scale*factor,zoom:v.zoom*factor,span:v.span/factor}
  }
- function quizLabel(){const n=poolFor('Atlas').filter(r=>r.places?.includes(here.name)).length;return n?'Local quiz · '+n:'World quiz · 5'}
+ function scopeFor(node,view){
+  const zoomed=view.zoom>1;
+  const all=branches[node.id];
+  const visible=(all.length?all:[node]).filter(p=>!zoomed||atlasMap.inFrame(view,p));
+  const seen=new Set(visible);
+  // Draw the first visible level of each branch. Reveal smaller places
+  // as they separate, including when a parent pin has gone off the edge.
+  let focus=node,pins=pinsFor(node);
+  if(zoomed){
+   if(visible.length)focus=paths[visible[0].id].slice().reverse().find(a=>visible.every(p=>paths[p.id].includes(a)));
+   pins=visible.filter(p=>!paths[p.id].some(a=>a!==p&&seen.has(a)));
+   while(pins.length===1&&pins[0].children.length){
+    const deeper=branches[pins[0].id].filter(t=>seen.has(t));
+    if(!deeper.length)break;
+    focus=pins[0];
+    pins=deeper.filter(t=>!paths[t.id].some(a=>a!==t&&a!==focus&&seen.has(a)&&paths[a.id].includes(focus)))
+   }
+   if(pins.length===1)focus=pins[0];
+   // At intermediate scales retain every dot, labelling the broadest
+   // branches first. Tapping a dot or zooming reveals the smaller labels.
+   pins.sort((a,b)=>paths[a.id].length-paths[b.id].length)
+  }
+  // A comparison needs all its targets. A general question about an
+  // entire area is eligible only at that area's full extent.
+  if(!zoomed)seen.add(node);
+  const rows=geography.filter(({tags})=>tags.length&&tags.every(t=>seen.has(t)&&(
+   !zoomed||tags.some(other=>other!==t&&paths[other.id].includes(t))||branches[t.id].every(p=>seen.has(p))
+  ))).map(t=>t.row);
+  const world=node===root&&!zoomed;
+  const title=world?'World':zoomed&&focus===node?'Map view':focus.name;
+  const targets=world?countries:zoomed?visible.filter(t=>!branches[t.id].some(p=>seen.has(p))):visible;
+  const count=!pins.length?0:Math.min(5,rows.length+(targets.length>1?targets.length:rows.length?0:1));
+  return {node,view,focus,pins,zoomed,world,title,rows,targets,count}
+ }
+ function label(scope){
+  if(!scope.count)return 'No places in view';
+  return (scope.world?'World quiz':scope.zoomed?'Quiz this view':'Quiz '+scope.title)+' · '+scope.count
+ }
  function renderPlace(id,snap){
-  panel='map';const a=entries[id];
-  round=null;here=a;
+  const a=here=entries[id];
   const current=scopeFor(a,snap?.view||fitView(a));
-  const actions=(quizLabel().startsWith('Local')?'<button onclick="atlas.challenge(true)">World quiz</button>':'')+'<button id="atlasQuiz" class="primary" onclick="atlas.challenge()">'+esc(quizLabel(current))+'</button>';
+  const actions='<button id="atlasQuiz" class="primary" onclick="atlas.challenge()">'+esc(label(current))+'</button>';
+  const indexKey=s=>[s.focus.id,...s.pins.map(p=>p.id)].join('/');
   let key=indexKey(current);
-  folio('Wine Atlas',header(a)+frame(a)+guide(a,current),actions,goBack,trail.length||serviceView?'Back':'Academy','atlas',zoomTools());
-  if(trail.length)box.querySelector('.folioTop')?.insertAdjacentHTML?.('beforeend',button(serviceView?'Done':'Academy','close()','atlasExit'));
-  initLookup();
+  folio('Wine Atlas',header(a)+frame(a)+'<div class="sheet atlasGuide">'+guide(current)+'</div>',actions,goBack,trail.length||serviceView?'Back':'Academy','atlas',zoomTools());
+  if(trail.length)box.querySelector('.folioTop').insertAdjacentHTML('beforeend','<button class="atlasExit" onclick="atlas.close()">'+(serviceView?'Done':'Academy')+'</button>');
   const scene=$('atlasScene');if(scene?.getContext)atlasArt.banner(scene,a);
   atlasMap.mount(a,pinsFor(a).map(flag),visit,false,false,snap,v=>{
-   const scope=scopeFor(a,v),label=quizLabel(scope),action=$('atlasQuiz');
-   if(action.textContent!==label)action.textContent=label;
+   const scope=scopeFor(a,v),text=label(scope),action=$('atlasQuiz');
+   action.disabled=!scope.count;
+   if(action.textContent!==text)action.textContent=text;
    const next=indexKey(scope);
    if(next!==key){
-    // A pan over open water can remove every destination. Keep enough
-    // space below the map that the browser cannot clamp the scroll offset.
-    const index=$('atlasIndex'),guide=index.parentElement,pane=box.querySelector('.folioScroll');
-    if(guide){
-     const room=pane.scrollTop>0?Math.ceil(pane.getBoundingClientRect().bottom-guide.getBoundingClientRect().top):0;
-     guide.style.minHeight=room>0?room+'px':''
-    }
-    index.innerHTML=destinations(a,scope);key=next
+    const sheet=box.querySelector('.atlasGuide'),pane=box.querySelector('.folioScroll');
+    const room=pane.scrollTop>0?Math.ceil(pane.getBoundingClientRect().bottom-sheet.getBoundingClientRect().top):0;
+    sheet.style.minHeight=room>0?room+'px':'';
+    sheet.innerHTML=guide(scope);key=next
    }
-   return scope.pins.map(flag)
+   return scope.pins.map((p,i)=>({...flag(p),quiet:i>=12}))
   })
  }
- function challenge(world=false){
-  const back=returnMap(),place=world?null:here.name;
-  atlasMap.release();
-  bankPractice.start('Atlas',back,place)
+
+ // Map drills use only the bundled coordinates and the existing study clues.
+ // Magnify crowded pins after fixing the roster, without changing the study map.
+ function drill(scope,target){
+  const others=mix(scope.targets.filter(p=>p!==target));
+  const peers=scope.world?[]:others.filter(p=>p.parent===target.parent);
+  const choices=[target],pool=peers.length?peers:others.filter(t=>atlasMap.inFrame(scope.view,t));
+  // Keep nearby dots distinguishable. If all choices are close together
+  // the quiz camera will magnify the complete local group below.
+  for(const p of pool){
+   if(choices.every(a=>distance(scope.view,a,p)>=12))choices.push(p);
+   if(choices.length===4)break
+  }
+  if(choices.length===1)for(const p of pool){
+   if(choices.every(a=>a.x!==p.x||a.y!==p.y))choices.push(p);
+   if(choices.length===4)break
+  }
+  const single=choices.length===1;
+  let node=scope.node,v=scope.view;
+  if(single){
+   node=parent(target)||node;v=fitView(node)
+  }else{
+   if(peers.length&&parent(target)!==scope.node&&!scope.zoomed){
+    node=parent(target);v=fitView(node)
+   }
+   const detail=closeView(v,choices);
+   if(detail.zoom>v.zoom)v=detail
+  }
+  const pins=single?[]:mix(choices);
+  return {code:'MAP-'+target.id+'-'+(single?3:0),q:single?'Where is '+target.name+'?':'Find '+target.name+' on the map.',
+   a:target.name,options:pins.map(t=>t.name),why:target.clue,
+   map:{node,view:v,target,pins}}
  }
- return {open,visit,close,returnMap,challenge}
+ function deckFor(scope,priority){
+  const ranked=list=>mix(list).sort((a,b)=>priority(a)-priority(b));
+  const rows=ranked(scope.rows);
+  const n=scope.count;
+  // Leave room for hands-on practice in longer rounds, including World.
+  const deck=rows.slice(0,scope.targets.length>1&&n===5?4:n);
+  const candidates=scope.targets.map(p=>({p,code:'MAP-'+p.id+'-'+(scope.targets.length===1?3:0)}));
+  for(const {p} of ranked(candidates)){
+   if(deck.length>=n)break;
+   deck.push(drill(scope,p))
+  }
+  return deck
+ }
+ function challenge(){
+  if(box.dataset.page!=='atlas')return;
+  const scope=scopeFor(here,atlasMap.snapshot()?.view||fitView(here));
+  if(!scope.count)return;
+  const back=returnMap();
+  atlasMap.release();
+  bankPractice.start('Atlas',back,scope)
+ }
+ function mountDrill(r,grade,pick){
+  const {node,view,target,pins}=r.map,done=!!pick;
+  const flags=(pins.length?pins:done?[target]:[]).map((p,i)=>{
+   const mark=done?(p===target?'hit':p.name===pick.name?'miss':''):'';
+   return {place:p,letter:!done,label:done?p.name:'ABCD'[i],mark,color:mark==='hit'?'#20ab6d':'#b22e42'}
+  });
+  function tap(x,y){
+   if(pins.length){
+    const p=pins.find(t=>t.id===x);
+    if(p)grade({name:p.name})
+   }else{
+    const [u,v]=atlasArt.project(view,target.x,target.y);
+    grade({name:Math.hypot(x-u,y-v)<=20?target.name:'',x:x/view.w*100,y:y/view.h*100})
+   }
+  }
+  atlasMap.mount(node,flags,tap,true,done,{id:node.id,view});
+  if(done&&!pins.length&&!pick.name)$('atlasPane').insertAdjacentHTML('beforeend','<span class="mapGuess" aria-label="Your guess" style="left:'+pick.x+'%;top:'+pick.y+'%">×</span>')
+ }
+ return {open,visit,close,out,returnMap,challenge,frame,mountDrill,deckFor,scopeFor}
 })();
 const bankPractice=(()=>{
  let deck,i,choice,order,correct,exit,title,again,won,atlasRound,finished;
@@ -1986,17 +2036,17 @@ const bankPractice=(()=>{
   }catch{}
   return {ids:[],recent:[],legacy:Math.max(0,Number(read('sommAtlasCorrectV1'))||0)}
  }
- function start(route,back,place){
-  const source=poolFor(route),local=source.filter(r=>r.places?.includes(place));
+ function start(route,back,scope){
   atlasRound=route==='Atlas';won=[];finished=false;
   const h=history(),priority=r=>Number(h.ids.includes(r.code))*2+Number(h.recent.includes(r.code));
-  const pool=mix(local.length?local:source);
-  if(atlasRound)pool.sort((a,b)=>priority(a)-priority(b));
-  title=atlasRound?(local.length?place:'World quiz'):route;
-  exit=back;again=()=>start(route,back,place);
-  deck=pool.slice(0,5);i=0;correct=0;draw()
+  title=atlasRound?(scope.world?'World quiz':scope.title):route;
+  exit=()=>{if(atlasRound)atlasMap.release();back()};
+  again=()=>start(route,back,scope);
+  deck=atlasRound?atlas.deckFor(scope,priority):mix(poolFor(route)).slice(0,5);
+  i=0;correct=0;draw()
  }
  function draw(){
+  if(atlasRound)atlasMap.release();
   const r=deck[i];
   if(!r){
    if(atlasRound&&!finished){
@@ -2007,21 +2057,29 @@ const bankPractice=(()=>{
    return folio(title,'<div class="sheet"><h3>'+correct+' / '+deck.length+' correct</h3></div>',
     '<button class="primary" onclick="bankPractice.more()">Practice again</button>',exit,'Back','bankPractice')
   }
-  order=mix(r.options);choice=null;
+  order=r.map?r.options:mix(r.options);choice=null;
   Studio.start(r);
+  const buttons=order.map((x,j)=>'<button class="lessonChoice" onclick="bankPractice.answer('+j+')"><b>'+'ABCD'[j]+'</b>'+(r.map?'':'<span>'+subjectLabel(x)+'</span>')+'</button>').join('');
   const content='<div class="lessonQuiz"><div class="quizMeter">'+(i+1)+' of '+deck.length+'</div><p class="geoPrompt">'+subjectLabel(r.q)+'</p>'+
-    '<div id="bankOptions" class="lessonOptions">'+order.map((x,j)=>'<button class="lessonChoice" onclick="bankPractice.answer('+j+')"><b>'+'ABCD'[j]+'</b><span>'+subjectLabel(x)+'</span></button>').join('')+'</div></div>';
-  folio(title,content,'<button hidden class="primary" id="bankNext" onclick="bankPractice.next()">Continue</button>',exit,'Back','bankPractice')
+   (r.map?atlas.frame(r.map.node,true):'')+'<div id="bankOptions" class="lessonOptions">'+(r.map?
+    (buttons?'<div class="pinChoices">'+buttons+'</div>':'<p class="pinHint">Tap the map to place your pin.</p>'):buttons)+'</div></div>';
+  folio(title,content,'<button hidden class="primary" id="bankNext" onclick="bankPractice.next()">Continue</button>',exit,'Back','bankPractice');
+  if(r.map)atlas.mountDrill(r,grade)
  }
  function answer(j){
-  if(choice!==null||!order[j]||!$('bankOptions'))return;
-  choice=order[j];const r=deck[i],ok=r.a===choice;
+  if(order[j])grade({name:order[j]})
+ }
+ function grade(pick){
+  if(choice!==null||finished||!$('bankOptions'))return;
+  choice=pick.name;const r=deck[i],ok=r.a===choice;
   Studio.record(r,atlasRound?'Atlas':'Blind tasting practice',ok?'correct':'incorrect',choice);
   if(ok){
    correct++;
    if(atlasRound)won.push(r.code)
   }
-  $('bankOptions').innerHTML='<strong class="'+(ok?'mint':'coral')+'">'+(ok?'Correct':'Answer')+' · '+subjectLabel(r.a)+'</strong><p>'+subjectLabel(r.why)+'</p>';
+  if(r.map)atlas.mountDrill(r,null,pick);
+  const letter=r.map&&order.length?'ABCD'[order.indexOf(r.a)]+' · ':'';
+  $('bankOptions').innerHTML='<strong class="'+(ok?'mint':'coral')+'">'+(ok?'Correct':'Answer')+' · '+letter+subjectLabel(r.a)+'</strong><p>'+subjectLabel(r.why)+'</p>';
   QuestionFeedback.mount($('bankOptions'),r,atlasRound?'Atlas':'Blind tasting practice',title);
   $('bankNext').hidden=false
  }
