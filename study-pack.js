@@ -1806,7 +1806,8 @@ const atlasProgress=(()=>{
  function targets(row){
   if(row.map)return [row.map.target];
   if(row.p)return [row.p];
-  const points=(row.places||[]).map(n=>atlasGuide.places.get(n)).filter(Boolean);
+  // Distractors constrain the viewport but do not earn mastery credit.
+  const points=(row.credit||row.places||[]).map(n=>atlasGuide.places.get(n)).filter(Boolean);
   // Broad tags identify the lesson, not additional answers.
   return points.filter(t=>!points.some(p=>p!==t&&atlasGuide.ancestors(p).includes(t)))
  }
@@ -2191,7 +2192,7 @@ const bankPractice=(()=>{
   Studio.start(r);
   const named=r.map&&['note','identify'].includes(r.map.kind);
   const buttons=order.map((x,j)=>'<button class="lessonChoice" onclick="bankPractice.answer('+j+')"><b>'+'ABCD'[j]+'</b>'+(r.map&&!named?'':'<span>'+subjectLabel(x)+'</span>')+'</button>').join('');
-  const content='<div class="lessonQuiz"><div class="quizMeter">'+(i+1)+' of '+deck.length+(atlasRound?'<span class="taskType">'+(r.map?.topic||'Geography')+'</span>':'')+'</div><p class="geoPrompt">'+(r.map?.kind==='note'?'<b>Match this field note</b><br>':r.map?.kind==='trace'?'<b>Place this field note on the map</b><br>':'')+subjectLabel(r.q)+'</p>'+
+  const content='<div class="lessonQuiz"><div class="quizMeter">'+(i+1)+' of '+deck.length+(atlasRound?'<span class="taskType">'+(r.map?.topic||r.topic||'Geography')+'</span>':'')+'</div><p class="geoPrompt">'+(r.map?.kind==='note'?'<b>Match this field note</b><br>':r.map?.kind==='trace'?'<b>Place this field note on the map</b><br>':'')+subjectLabel(r.q)+'</p>'+
    (r.map?atlas.frame(r.map.node,true):'')+'<div id="bankOptions" class="lessonOptions">'+(r.map?
     (buttons?(named?buttons:'<div class="pinChoices">'+buttons+'</div>'):'<p class="pinHint">Tap the map to place your pin.</p>'):buttons)+'</div></div>';
   folio(title,content,'<button hidden class="primary" id="bankNext" onclick="bankPractice.next()">Continue</button>',exit,'Back','bankPractice');
@@ -2210,7 +2211,9 @@ const bankPractice=(()=>{
   const letter=r.map&&order.length?'ABCD'[order.indexOf(r.a)]+' · ':'';
   const contrast=r.map?.kind==='note'&&!ok?r.map.pins.find(t=>t.name===pick.name):null;
   const feedback=r.map?.kind==='trace'?(ok?'You found the right location.':'The green pin shows the location.'):r.map?.kind==='note'?(contrast?'Your pick · '+contrast.name+' — '+contrast.clue:'Matched the field note.'):r.why;
-  $('bankOptions').innerHTML='<strong class="'+(ok?'mint':'coral')+'">'+(ok?'Correct':'Answer')+' · '+letter+subjectLabel(r.a)+'</strong><p>'+subjectLabel(feedback)+'</p>';
+  const reason=atlasRound&&!ok&&r.missNotes?.[r.options.indexOf(choice)-1];
+  const note=reason?'<p class="atlasMiss"><b>Your pick · '+subjectLabel(choice)+'</b><br>'+subjectLabel(reason)+'</p>':'';
+  $('bankOptions').innerHTML='<strong class="'+(ok?'mint':'coral')+'">'+(ok?'Correct':'Answer')+' · '+letter+subjectLabel(r.a)+'</strong><p>'+subjectLabel(feedback)+'</p>'+note;
   QuestionFeedback.mount($('bankOptions'),r,atlasRound?'Atlas':'Blind tasting practice',title);
   $('bankNext').hidden=false
  }
