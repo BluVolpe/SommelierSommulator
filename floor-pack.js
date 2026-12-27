@@ -311,6 +311,7 @@ function showPractice(){
  const o=items[index];
  const back=shift?'Report':'Journal';
  if(!o)return folio('Practice complete','<div class="sheet"><h3>'+right+' of '+items.length+' correct</h3><p>Your service scores are unchanged.</p></div>','',returnFromPractice,'Back to '+(shift?'shift results':'journal'),'journal');
+ Studio.start(o);
  review.answered=false;
  const body='<div class="lessonQuiz"><div class="quizMeter">'+o.name+' · Untimed</div><div class="quizPrompt">'+(o.dish&&(o.regional||pairingNight.rows.has(o.code))?o.dish+' · ':'')+o.q+'</div><div class="opts lessonOptions">'+o.options.map((v,i)=>'<button class="lessonChoice" onclick="checkPractice('+i+')"><b>'+'ABCD'[i]+'</b><span>'+v+'</span></button>').join('')+'</div><div id="feedback" role="status" class="explainStudy"></div></div>';
  const next='<button id="lessonToggle" hidden onclick="switchLessonResult()">Show choices</button><button class="primary" id="lessonNext" disabled onclick="if(review?.answered){review.index++;showPractice()}">'+(index+1===items.length?'See results':'Next question')+'</button>';
@@ -321,6 +322,7 @@ function checkPractice(i){
  if(!review||review.answered||screen!=='practice'||!Number.isInteger(i)||i<0||i>3)return;
  review.answered=true;
  const o=review.items[review.index],correct=o.options[i]===o.a;
+ Studio.record(o,review.shift?'Shift review':'Journal practice',correct?'correct':'incorrect',o.options[i]);
  piano.answer(correct);
  if(correct)review.right++;
  box.querySelectorAll('.opts button').forEach((b,j)=>{
@@ -328,6 +330,7 @@ function checkPractice(i){
   if(o.options[j]===o.a)b.className='lessonChoice isRight';else if(i===j)b.className='lessonChoice isWrong'
  });
  $('feedback').innerHTML=`<b class="${correct?'mint':'coral'}">${correct?'Correct':'Answer'} · ${o.a}</b><p>${pairingReason(o,o.options[i])}</p>`;
+ QuestionFeedback.mount($('feedback'),o,review.shift?'Shift review':'Journal practice',o.dish);
  showLessonResult()
 }
 function returnFromPractice(){
@@ -423,6 +426,10 @@ function fired(){return !savedService&&s.done>=shiftSize()&&s.sat<minimumSat}
 function recordAnswer(o,i){
  o.expired=i<0;serveParty(o.table-1,o.expired);
  o.choice=o.expired?'Time expired':o.options[i];o.good=o.choice===o.a;
+ if(Studio.enabled){
+  const shown=bottleCalls.type(o)?{...o,q:[o.voice,o.check].filter(Boolean).join(' · ')}:o;
+  Studio.record(shown,s.free?(s.free.quick?'Quick practice':'Free Play'):'Career',o.expired?'timeout':o.good?'correct':'incorrect',o.choice,o);
+ }
  if(!o.expired)piano.answer(o.good);
  score(o.expired?'timeout':o.good?'correct':'wrong',o);
  o.night=s.night;s.log.unshift(o);s.log=s.log.slice(0,60)
@@ -2449,6 +2456,7 @@ function showQ(fresh=false){
  if(tastingNight.show()||serviceNight.show())return;
  const o=s.pending;
  o.left??=s.time;
+ if(!o.choice)Studio.start(o);
  // Saves that predate guest portraits still carry the party in the dining room.
  if(!o.guest)o.guest=seatedSpeaker(partyAt(o.table-1));
  box.dataset.mood='asking';
@@ -2501,6 +2509,12 @@ function feedback(){
  $('seeOptions').textContent=advance?'Choices':'Show choices';
  $('verdict').hidden=false;
  $('verdict').innerHTML=response(o);
+ const source=s.free?(s.free.quick?'Quick practice':'Free Play'):'Career';
+ const event=privateEvent.current()?'Private event':tastingNight.current()?'Tasting menu':
+  pairingNight.current()?'Wine discovery':regionalNight.current()?'Regional night':
+  inspectionNight.current()?'Inspection':dinnerRush.current()?'Dinner rush':'';
+ const shown=bottleCalls.type(o)?{...o,q:[o.voice,o.check].filter(Boolean).join(' · ')}:o;
+ QuestionFeedback.mount($('verdict'),shown,source,[levels[s.l],event,o.dish].filter(Boolean).join(' · '));
  const back=$('continueService');
  back.textContent=next?'Serve next':advance?'Next guest':readyForReport()?closingAction():'Back to the floor';
  if(next){

@@ -1,4 +1,4 @@
-<!doctype html><html lang=en data-opening data-somm-build="64f75340690270c6"><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Sommelier Sommulator"><title>Sommelier Sommulator</title>
+<!doctype html><html lang=en data-opening data-somm-build="ea7fec525ae6a9d2"><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1,viewport-fit=cover"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Sommelier Sommulator"><title>Sommelier Sommulator</title>
 <script>
 // A dropped connection should leave a working retry button, never half a game.
 (()=>{
@@ -54,14 +54,18 @@ nav button[aria-pressed=false],#box .opts button:not(:disabled){background:#3829
 <meta name="theme-color" content="#101326">
 <link rel="manifest" href="sommulator.webmanifest?v=520c93cc3f356a96">
 <link rel="stylesheet" href="interface-pack.css?v=28b77da9591dfddf" data-required>
+<link rel="stylesheet" href="question-feedback.css?v=7f2e509a15113524" data-required>
+<script defer src="reports.js?v=159e2d55e1ea6c3d" data-required></script>
+<script defer src="question-feedback.js?v=346a689ce77c63b7" data-required></script>
 <script defer src="upright.js?v=94d8788579c4559e" data-required></script>
 <script defer src="questions-pack.js?v=91f4e3b2d819aa84" data-required></script>
-<script defer src="service-pack.js?v=13fcc6c626cb6645" data-required></script>
-<script defer src="floor-pack.js?v=84b684c44186cf8a" data-required></script>
-<script defer src="profile-pack.js?v=cf42ac366433f9fa" data-required></script>
-<script defer src="study-pack.js?v=abd6f8f4d8a4697f" data-required></script>
-<script defer src="launch.js?v=0b2bab5ce0f5805c" data-required></script>
-<body class="atTitle">
+<script defer src="service-pack.js?v=185df0404ce2f153" data-required></script>
+<script defer src="floor-pack.js?v=bf72c4241f26f24c" data-required></script>
+<script defer src="profile-pack.js?v=cbfb3b855bb0de0b" data-required></script>
+<script defer src="study-pack.js?v=7f5f03fa40eb07b0" data-required></script>
+<script defer src="launch.js?v=84192e9ab623992d" data-required></script>
+<body class="atTitle studioActive">
+<div id="studio" role="img" aria-label="BluVIII Studios"><div class="signature"><img src="BlueFox.png?v=47ed7f5482d487f2" alt=""><strong>Blu<span>VIII</span></strong><small>Studios</small></div></div>
 <dialog id="upright" aria-labelledby="turnTitle" aria-describedby="turnHint" closedby="none">
  <svg aria-hidden="true" viewBox="0 0 46 38" shape-rendering="crispEdges">
   <path fill="#ad7857" d="M15 2h16v2h2v30h-2v2H15v-2h-2V4h2z"/>
@@ -98,7 +102,7 @@ nav button[aria-pressed=false],#box .opts button:not(:disabled){background:#3829
    <button id="settingsButton" onclick="preferences()">Settings</button>
   </div>
   <div id="titleNote" role="status"></div>
-  <small class="menuVersion"><span id="gameVersion">v129</span><span id="releaseStatus"></span></small>
+  <small class="menuVersion"><span id="gameVersion">v130</span><span id="releaseStatus"></span></small>
  </div>
 </section>
 <main hidden><header><div class=flex><svg id=brand viewBox="0 0 15 22" shape-rendering="crispEdges"><path fill="#fada9b" d="M1 0h13v9h-2v2h-2v2H8v6h4v2H3v-2h3v-6H4v-2H2V9H1z"/><path fill="#3c2332" d="M3 2h9v6H3z"/><path fill="#d2475b" d="M3 5h9v4h-2v2H5V9H3z"/><path fill="#ffad86" d="M4 5h2v3H4z"/></svg><h1>Sommelier Sommulator</h1></div><nav aria-label="Service controls"><button id="foodNav" onclick="dinner()" aria-label="Menus, dinner and house list"><svg class="floorIcon" aria-hidden="true" viewBox="0 0 20 20" shape-rendering="crispEdges"><path fill="currentColor" d="M1 15h18v2H1zM2 13V9h2V7h2V5h3V3h2v2h3v2h2v2h2v4z"/><path fill="#995b43" d="M5 11V9h2V7h2v2H7v2z"/></svg><span>Menus</span></button><button onclick="pause()" aria-label="Pause game"><svg class="floorIcon" aria-hidden="true" viewBox="0 0 20 20" shape-rendering="crispEdges"><path fill="currentColor" d="M4 3h4v14H4zM12 3h4v14h-4z"/></svg><span>Pause</span></button></nav></header>

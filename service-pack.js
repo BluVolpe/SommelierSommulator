@@ -1062,10 +1062,13 @@ const tastingNight=(()=>{
  function paint(v){
   const a=current(),index=a.steps.indexOf(v),row=menus[a.id].flight[index];
   scene(a,index,v);
+  if(!v.result)Studio.start(v);
   if(v.result){
    const good=bonus(v);
    $('pourPanel').innerHTML='<div class="stationResult" role="status"><strong class="'+(good?'mint':'coral')+'">'+
     (good?'Well paired · +'+cash(pay):'The manager suggests')+'</strong><p>'+label(row[1][0])+'</p><div>'+row[3]+'</div></div>';
+   QuestionFeedback.mount($('pourPanel'),{code:'FLIGHT-'+a.id+'-'+index,q:row[2],a:label(row[1][0]),
+    options:row[1].map(label),why:row[3]},'Wine flight',dish(menus[a.id].plates[v.course]));
    $('serviceClock').hidden=true;$('nextDiner').hidden=false;$('nextDiner').focus({preventScroll:true});return
   }
   $('pourPanel').innerHTML='<div class="pourAsk">Which wine would you pour?</div><div class="stationChoices">'+
@@ -1076,6 +1079,7 @@ const tastingNight=(()=>{
   if(!v||v.result||!box.open||box.dataset.page!=='flight'||!Number.isInteger(j)||j<0||j>=v.order.length)return;
   const a=current(),row=menus[a.id].flight[a.steps.indexOf(v)];
   v.choice=v.order[j];v.result=v.choice===row[1][0]?'served':'helped';
+  if(Studio.enabled)Studio.record({code:'FLIGHT-'+a.id+'-'+a.steps.indexOf(v),q:row[2],a:label(row[1][0]),options:row[1].map(label),why:row[3]},'Wine flight',bonus(v)?'correct':'incorrect',label(v.choice),v);
   save();piano.answer(!!bonus(v));paint(v)
  }
  // The first two visits are separate from the regular question at the
@@ -1607,6 +1611,7 @@ const privateEvent=(()=>{
  const contract=a=>bookings[a.id];
  const allowance=(a,i)=>i?contract(a).budget-total(a,0,0):contract(a).budget-contract(a).reserve;
  const row=(a,i)=>contract(a)[['welcome','dinner','toast'][i]];
+ function hostReport(a,i){return {code:'HOST-'+a.id+'-'+i,q:row(a,i)[0],options:[0,1,2].map(k=>option(a,i,k)),a:option(a,i,0),why:row(a,i)[2]}}
  function total(a,i,j){
   const option=row(a,i)[1][j],w=contract(a).white;
   if(i===0)return fizz[option]*2*a.batch;
@@ -1736,6 +1741,7 @@ const privateEvent=(()=>{
  function paint(a){
   const b=contract(a),i=a.round,v=a.steps[i],panel=$('hostPanel');
   banquetArt.scene(b,i,v.choice);
+  if(v.choice==null)Studio.start(v);
   if(v.choice!=null){
    const good=!!earned(v),over=total(a,i,v.choice)-allowance(a,i);
    const why=(over>0?'That order was '+cash(over)+' over the limit. ':'')+row(a,i)[2];
@@ -1743,6 +1749,7 @@ const privateEvent=(()=>{
     (good?'Host approved · +'+cash(pay):'Manager’s correction')+'</strong><p>'+option(a,i,0)+'</p><div>'+why+'</div>'+
     '<div class="eventTotal"><b>'+(i===0?'Dinner budget':'Wine bill')+'</b><span>'+
     (i===0?cash(b.budget-spent(a)):cash(spent(a))+' of '+cash(b.budget))+'</span></div></div>';
+   QuestionFeedback.mount(panel,hostReport(a,i),'Private event',titles[i]);
    $('serviceClock').hidden=true;$('sendCourse').hidden=false;$('sendCourse').focus({preventScroll:true});return
   }
   const cue=i===0?'Choose the Champagne':i===1?'Choose both wines':'Before dessert';
@@ -1754,6 +1761,7 @@ const privateEvent=(()=>{
   if(!pending()||!box.open||box.dataset.page!=='banquet'||!Number.isInteger(j)||j<0||j>2)return;
   const a=current(),v=a.steps[a.round];
   if(v.choice!=null)return;
+  if(Studio.enabled)Studio.record(hostReport(a,a.round),'Private event',v.order[j]===0?'correct':'incorrect',option(a,a.round,v.order[j]),v);
   v.choice=v.order[j];save();piano.answer(v.choice===0);paint(a)
  }
  function next(){
@@ -2792,7 +2800,9 @@ const serviceNight=(()=>{
   paintChoice(v);
   return true
  }
+ function tableReport(v){const c=cases[v.id];return {code:'TABLE-'+v.id,q:c.ask,options:c.options,a:c.options[0],why:c.why}}
  function paintChoice(v){
+  if(!v.result)Studio.start(v);
   const row=cases[v.id],ok=earned(v),again=v.tries.length>0;
   const party=partyAt(v.table-1),seat=(party.speaker+1)%party.people.length;
   const other={...party.people[seat],seat};
@@ -2805,6 +2815,7 @@ const serviceNight=(()=>{
    $('servicePanel').innerHTML='<div class="stationResult" role="status"><strong class="'+(ok?'mint':'coral')+'">'+
     (ok?(v.result==='saved'?'Recovered':'Smooth service')+' · +'+cash(ok):'The manager steps in')+'</strong>'+
     '<p>'+(ok?'“'+row.reply+'”':row.options[0])+'</p><div>'+row.why+'</div></div>';
+   QuestionFeedback.mount($('servicePanel'),tableReport(v),'Tableside service');
    $('serviceClock').hidden=true;$('nextDiner').hidden=false;
    $('nextDiner').focus({preventScroll:true});
    return
@@ -2820,6 +2831,7 @@ const serviceNight=(()=>{
   v.tries.push(k);
   if(!k)v.result=v.tries.length===1?'clean':'saved';
   else if(v.tries.length===2)v.result='miss';
+  if(Studio.enabled&&v.result){const report=tableReport(v);Studio.record(report,'Tableside service',v.result==='clean'?'correct':'incorrect',report.options[v.tries[0]],v)}
   save();piano.answer(!k);
   paintChoice(v)
  }

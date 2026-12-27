@@ -4468,11 +4468,12 @@ function wineField(total,scope=false){
 if(window.visualViewport){
  const viewport=window.visualViewport;
  const fitSearch=()=>{
-  if(!box.open||!document.activeElement?.matches('.wineSearch,.jrInput')||viewport.scale>1){
+  if(!box.open||!document.activeElement?.matches('.wineSearch,.jrInput,.qf-note')||viewport.scale>1){
    box.style.removeProperty('--keyboard');return
   }
   const hidden=Math.max(0,window.innerHeight-viewport.height-viewport.offsetTop);
   box.style.setProperty('--keyboard',Math.round(hidden)+'px')
+  if(hidden>0&&document.activeElement.matches('.qf-note'))document.activeElement.scrollIntoView({block:'nearest'})
  };
  viewport.addEventListener('resize',fitSearch);
  viewport.addEventListener('scroll',fitSearch);
@@ -4783,7 +4784,7 @@ function preferences(restore=false){
   return '<label class="settingRow"><span>'+v+hint+'</span><input role="switch" type="checkbox" id="setting-'+k+'" data-access="'+k+'" '+(document.body.classList.contains(k)?'checked':'')+' onchange="access(this.dataset.access,this.checked)"></label>'
  }).join('');
  front('Settings','<div class="preferencePanel"><h3>Accessibility</h3><div class="preferenceGroup">'+toggles+
-  '</div><h3>Audio</h3><div class="preferenceGroup">'+piano.controls()+'</div></div>',
+  '</div><h3>Audio</h3><div class="preferenceGroup">'+piano.controls()+'</div>'+Studio.settings()+'<div class="qf-entry">'+QuestionFeedback.settings()+'</div></div>',
   ()=>{settingsStore.flush();closeFront()},saves,inLobby?'Main menu':'Back to pause',note);
  box.dataset.page='preferences';
  syncMotion();

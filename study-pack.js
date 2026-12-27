@@ -407,6 +407,7 @@ const academy=(()=>{
   if(card.pick!=null||!eligible(row))return;
   card.pick=card.order[i];
   const ok=row.options[card.pick]===row.a;
+  Studio.record(row,'Academy',ok?'correct':'incorrect',row.options[card.pick],card);
   changed();
   const v=data.items[card.code]??={n:0,right:0};
   v.n++;v.last=++data.answered;
@@ -686,7 +687,7 @@ const academy=(()=>{
    answerPad('academy.grade')+'<button id="lessonToggle" hidden aria-controls="quizOptions lessonFeedback" aria-expanded="false" onclick="academy.review()">Choices</button><button class="primary" id="lessonNext" disabled onclick="academy.advance()">'+(r.index===r.cards.length-1?'See results':'Next question')+'</button>',
    ()=>show(0),'Pause','lesson');
   box.querySelectorAll('.answerPad button').forEach((b,i)=>b.setAttribute('aria-label','Answer '+'ABCD'[i]+' · '+o.options[c.order[i]]));
-  if(c.pick!=null)reveal()
+  if(c.pick!=null)reveal();else Studio.start(c)
  }
  function review(){
   if(screen!=='folio'||box.dataset.page!=='lesson'||$('lessonToggle').hidden)return;
@@ -719,6 +720,7 @@ const academy=(()=>{
   $('lessonFeedback').innerHTML='<b class="mint">'+heading+'ABCD'[key]+'<span>'+esc(o.a)+'</span></b>'+
    (yes?'':'<div class="pickedAnswer">You chose '+'ABCD'[selected]+' · '+esc(o.options[c.pick])+'</div>')+
    '<p>'+esc(pairingReason(o,o.options[c.pick]))+'</p>';
+  QuestionFeedback.mount($('lessonFeedback'),o,'Academy',o.dish);
   showLessonResult();readAnswer()
  }
  function validSettings(p){
@@ -2002,6 +2004,8 @@ const atlas=(()=>{
   const body=header+line+frame(scope.node,true)+'<div class="mapFeedback" role="status">'+feedback+'</div>';
   const title=(round.original?'Retry missed':'Map quiz')+(scope.detail?' · Close-up':'');
   folio(title,body,button(index+1===chosen.length?'See results':'Next question','next()','primary',!ended),exitQuiz,'Map','geo',choices);
+  if(ended)QuestionFeedback.mount(box.querySelector('.mapFeedback'),reportPin(q),'Atlas',scope.title);
+  else Studio.start(q);
   const action=q.kind===3?dropPin:id=>answer(q.options.findIndex(a=>a.id===id));
   atlasMap.mount(scope.node,quizPins(q),action,true,ended,{id:scope.node.id,view:scope.view});
   if(q.drop&&!q.correct){
@@ -2010,6 +2014,7 @@ const atlas=(()=>{
   }
   if(scroll)box.querySelector('.folioScroll').scrollTop=scroll
  }
+ function reportPin(q){return {code:'MAP-'+q.answer.id+'-'+q.kind,q:q.prompt,a:q.answer.name,options:q.options.map(a=>a.name),why:q.answer.clue||''}}
  function dropPin(x,y){
   if(panel!=='quiz'||box.dataset.page!=='geo')return;
   const q=round.chosen[round.index],v=round.scope.view;
@@ -2017,12 +2022,14 @@ const atlas=(()=>{
   const [u,r]=atlasArt.project(v,q.answer.x,q.answer.y);
   q.drop=[x/v.w*100,y/v.h*100];
   q.correct=Math.hypot(x-u,y-r)<=20;
+  Studio.record(reportPin(q),'Atlas',q.correct?'correct':'incorrect',q.options[q.pick]?.name||'',q);
   piano.answer(q.correct);render()
  }
  function answer(i){
   if(panel!=='quiz'||box.dataset.page!=='geo')return;
   const q=round.chosen[round.index];if(q.correct!=null||!q.options[i])return;
   q.pick=i;q.correct=q.options[i]===q.answer;
+  Studio.record(reportPin(q),'Atlas',q.correct?'correct':'incorrect',q.options[q.pick]?.name||'',q);
   piano.answer(q.correct);render()
  }
  function exitQuiz(){atlasMap.release();quizBase()}
@@ -2573,6 +2580,7 @@ const flashcards=(()=>{
    '<div class="cardQuestion">'+esc(c.q)+'</div><div class="goldRule"><i></i></div>'+
    '<div class="cardAnswer" id="cardAnswer" role="status" aria-live="polite">'+face(c,r)+'</div></article>';
   page('Flashcards','<div class="recallBody">'+front+'</div>',actions(c,r.shown),()=>desk(),'','recall',tools(c,r));
+  if(r.shown)QuestionFeedback.mount($('cardAnswer'),c,'Flashcards');
   if(r.shown||r.hint)showFirstLine()
  }
  function reveal(){
@@ -2581,6 +2589,7 @@ const flashcards=(()=>{
   r.shown=true;r.hint=false;save();
   // Keep the question, meter, and action bar mounted during reveal.
   $('cardAnswer').innerHTML=explanation(c);
+  QuestionFeedback.mount($('cardAnswer'),c,'Flashcards');
   $('cardClue')?.remove();
   box.querySelector('.folioActions').innerHTML=actions(c,true);
   showWarning();showFirstLine()
@@ -3780,6 +3789,11 @@ const tasting=(()=>{
  function update(action=-1){
   const {id,seen,view,revealed}=glass;
   $('glassNote').innerHTML=note();$('glassNote').scrollTop=0;
+  if(view===5&&revealed&&glass.level===3){
+   const p=profiles.get(id);
+   QuestionFeedback.mount($('glassNote'),{code:'BLIND-'+id+'-3',q:'What’s in the glass?',
+    a:cellar[id].label,why:[p.sight[0],p.nose,p.palate,p.cellarClue].join(' · ')},'Blind tasting','Unscored reveal')
+  }
   const message=$('glassWarning');
   message.textContent=warning;message.hidden=!warning;
   const step=next();
@@ -3951,6 +3965,7 @@ const tasting=(()=>{
    bottle+'<b>'+D.pours[id].grape+'</b></button>'
  }
  function callSheet(){
+  if(!glass.revealed)Studio.start(glass);
   const profile=D.pours[glass.id],p=profiles.get(glass.id),wine=cellar[glass.id];
   const nose=wine.fruit.charAt(0).toUpperCase()+wine.fruit.slice(1);
   const recap='<div class="wineRecap"><div class="wineSight"><h3>'+p.sight[0]+'</h3><span>'+(profile.key.sweet||'Dry')+'</span></div>'+
@@ -4023,6 +4038,14 @@ const tasting=(()=>{
   const overall=total.n>1?'<p class="callTotals">'+D.difficulty[glass.level]+' · '+total.n+' wines · '+Math.round(100*total.earned/total.possible)+'% of points earned</p>':'';
   const body=banner+'<div class="resultSheet">'+scene+'<div class="callPad">'+label+debrief+details+comparison+overall+'</div></div>';
   folio(title,body,shortcuts+'<button type="button" class="primary" onclick="tasting.nextWine(event)">Next wine</button>',review,'','tastingResult');
+  const clue=[profiles.get(glass.id).sight[0],key.sweet||'Dry',wine.fruit,profile.finish,glass.level===2?profile.development:''].filter(Boolean).join(' · ');
+  const reportItem={
+   code:'BLIND-'+glass.id+'-'+glass.level,q:(rows?'Identify the wine':'Which grape?')+' · '+clue,
+   a:rows?rows.map(r=>D.titles[r.k]+' — '+levelName(r.k,r.answer)).join(' / '):profile.grape,
+   options:rows?[]:D.choices(glass).map(id=>D.pours[id].grape),why:profile.why
+  };
+  QuestionFeedback.mount(box.querySelector('.callPad'),reportItem,'Blind tasting',D.difficulty[glass.level]);
+  if(justOpened)Studio.record(reportItem,'Blind tasting',earned===possible?'correct':'incorrect',guessed?.grape||'',glass);
   paintBottle(true,justOpened&&earned===2?5:-1)
  }
  return {open,observe,advance,release,leave,status,level,hint,guess,nextWine,trophyScores,get temporary(){return !!warning}}

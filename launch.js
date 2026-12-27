@@ -85,3 +85,15 @@
  box.addEventListener('close',applyUpdate);
  check()
 })();
+
+;(()=>{
+ const intro=document.getElementById('studio'),img=intro.querySelector('img');
+ const end=()=>{intro.remove();document.body.classList.remove('studioActive')};
+ let shown=false;
+ const reveal=()=>{
+  if(shown)return;shown=true;
+  intro.classList.add('ready');
+  setTimeout(()=>{intro.classList.add('out');setTimeout(end,matchMedia('(prefers-reduced-motion: reduce)').matches?20:390)},2000);
+ };
+ if(img.complete)reveal();else{img.addEventListener('load',reveal,{once:true});img.addEventListener('error',reveal,{once:true});setTimeout(reveal,1500)}
+})();
