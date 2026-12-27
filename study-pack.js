@@ -1400,13 +1400,13 @@ const atlasMap=(()=>{
   loading.then(()=>done(true),()=>{loading=null;done(false)})
  }
  function layout(width,height,points,measure,penalty=()=>0,radius=5){
-  const pad=5,boxes=[],gap=3;
+  const pad=5,boxes=[],gap=4;
   const overlap=(a,b)=>Math.max(0,Math.min(a.x+a.w,b.x+b.w)-Math.max(a.x,b.x))*
    Math.max(0,Math.min(a.y+a.h,b.y+b.h)-Math.max(a.y,b.y));
   // Even unnamed pins need room under the question mark in Identify.
   const anchors=points.map(p=>({x:p.x-radius,y:p.y-radius,w:radius*2,h:radius*2}));
   const tight=points.length>5;
-  const sized=points.filter(p=>!p.quiet).map((p,i)=>({...p,i,w:Math.min(width-12,measure(p)),h:p.letter?32:tight?23:25}));
+  const sized=points.filter(p=>!p.quiet).map((p,i)=>({...p,i,w:Math.min(width-12,measure(p)),h:p.letter?34:tight?25:28}));
   for(const p of sized.sort((a,b)=>b.w-a.w)){
    const {w,h}=p;
    let best,cost=Infinity;
@@ -1419,10 +1419,15 @@ const atlasMap=(()=>{
     if(score>=cost)return;
     score+=penalty(x,y,w,h);
     const rect={x,y,w,h},gut={x:x-gap,y:y-gap,w:w+2*gap,h:h+2*gap};
-    for(const a of anchors)score+=overlap(rect,a)*7;
+    for(const a of anchors)score+=overlap(rect,a)*12;
     for(const a of boxes)score+=overlap(gut,a)*150;
     if(d<8)score+=60;
+    // Prefer leaders that do not cross an existing one.
+    const side=(x1,y1,x2,y2,x3,y3)=>(x2-x1)*(y3-y1)-(y2-y1)*(x3-x1);
     for(const a of boxes){
+     const b=a.point;
+     if(side(p.x,p.y,nx,ny,b.x,b.y)*side(p.x,p.y,nx,ny,a.nx,a.ny)<0&&
+        side(b.x,b.y,a.nx,a.ny,p.x,p.y)*side(b.x,b.y,a.nx,a.ny,nx,ny)<0)score+=115;
      for(let k=1;k<8;k++){
       const q=p.x+(nx-p.x)*k/8,r=p.y+(ny-p.y)*k/8;
       if(q>a.x&&q<a.x+a.w&&r>a.y&&r<a.y+a.h)score+=30
@@ -1476,7 +1481,7 @@ const atlasMap=(()=>{
    if(resolve)active.stops=resolve(v)
   }
   ctx.drawImage(active.tile.surface,0,0);
-  const fz=width<331?12:13;
+  const fz=width<331?12:width<410?13:14;
   ctx.font='bold '+fz+'px system-ui';
   const points=[];
   for(const t of active.stops){
@@ -1506,7 +1511,7 @@ const atlasMap=(()=>{
    // Keep the continents visible. Place the legends over open water.
    const anchors=[[.50,.09],[.19,.10],[.205,.90],[.84,.90],[.54,.88]];
    boxes=points.map((p,i)=>{
-    const w=measure(p),h=24;
+    const w=measure(p),h=27;
     const x=Math.min(width-w-3,Math.max(3,anchors[i][0]*width-w/2)),y=height*anchors[i][1]-h/2;
     return {point:p,x,y,w,h,nx:Math.min(x+w-5,Math.max(x+5,p.x)),ny:y+(y<p.y?h:0)}
    })
@@ -1778,6 +1783,90 @@ const atlasMap=(()=>{
 })();
 ;
 /* atlas.js */
+// Only completed rounds contribute. Keep the old distinct-answer award
+// intact, and do not guess which locations legacy credits came from.
+const atlasProgress=(()=>{
+ const key='sommAtlasHistoryV2',credit='sommAtlasCorrectV1';
+ const integer=n=>Number.isSafeInteger(n)&&n>=0?n:0;
+ function load(){
+  let h;
+  try{h=JSON.parse(read(key))}catch{}
+  if(!Array.isArray(h?.ids)||!Array.isArray(h?.recent))h={ids:[],recent:[],legacy:integer(Number(read(credit)))};
+  h.legacy=integer(h.legacy);h.turn=integer(h.turn);
+  for(const k of ['areas','skills']){
+   const clean=Object.create(null);
+   for(const [id,s] of Object.entries(h[k]||{})){
+    if(!/^\d+$|^[A-Z0-9-]+$/.test(id)||!s||!integer(s.n)||integer(s.hit)>s.n)continue;
+    clean[id]={n:s.n,hit:integer(s.hit),last:integer(s.last),miss:s.miss===true}
+   }
+   h[k]=clean
+  }
+  return h
+ }
+ function targets(row){
+  if(row.map)return [row.map.target];
+  if(row.p)return [row.p];
+  const points=(row.places||[]).map(n=>atlasGuide.places.get(n)).filter(Boolean);
+  // Broad tags identify the lesson, not additional answers.
+  return points.filter(t=>!points.some(p=>p!==t&&atlasGuide.ancestors(p).includes(t)))
+ }
+ const skill=r=>r.map?'PIN-'+r.map.target.id:r.p?'PIN-'+r.p.id:r.code;
+ function record(deck,results){
+  const h=load(),won=new Set(h.ids);
+  ++h.turn;
+  function add(book,id,ok){
+   const s=book[id]??={n:0,hit:0};
+   s.n++;s.hit+=Number(ok);s.last=h.turn;s.miss=!ok
+  }
+  deck.forEach((r,i)=>{
+   const ok=results[i]===true;
+   if(ok)won.add(r.code);
+   add(h.skills,skill(r),ok);
+   const unique=new Set(targets(r).flatMap(t=>atlasGuide.ancestors(t)));
+   for(const t of unique)add(h.areas,t.id,ok)
+  });
+  h.ids=[...won];h.recent=deck.map(r=>r.code);
+  return storeValue(key,JSON.stringify(h))&&storeValue(credit,String(h.legacy+h.ids.length))
+ }
+ function weight(h,r){
+  const s=h.skills[skill(r)],points=targets(r);
+  const known=points.map(p=>h.areas[p.id]).filter(Boolean);
+  const difficult=known.some(a=>a.miss||a.hit/a.n<.7);
+  // Prefer a recent miss, then untried places. After a successful
+  // attempt allow other places a turn, even in a weak area.
+  if(s?.miss)return -6+s.hit/s.n;
+  if(!s)return difficult?-3:h.ids.includes(r.code)?2:0;
+  const age=h.turn-s.last;
+  return (age===0?6:0)+(difficult?-1:1)+s.hit/s.n+Math.min(1,s.n/10)-Math.min(4,age/3)
+ }
+ const percent=s=>Math.round(100*s.hit/s.n)+'%';
+ function panel(t,history){
+  const s=history.areas[t.id];
+  if(!s)return '';
+  const state=s.miss?'Review':s.n>=5&&s.hit/s.n>=.8?'Strong':'Learning';
+  return '<div class="atlasProgress"><div><span>'+state+' · '+s.hit+' of '+s.n+' correct</span><b>'+percent(s)+'</b></div>'+
+   '<progress max="'+s.n+'" value="'+s.hit+'" aria-label="Accuracy for '+subjectLabel(t.name)+'"></progress></div>'
+ }
+ function line(t,history){
+  const s=history.areas[t.id];
+  return s?'<small class="placeRate">'+percent(s)+' · '+s.hit+'/'+s.n+'</small>':''
+ }
+ function summary(deck,results){
+  const groups=new Map();
+  deck.forEach((r,i)=>{
+   for(const t of targets(r)){
+    if(!groups.has(t))groups.set(t,{n:0,hit:0});
+    const s=groups.get(t);s.n++;s.hit+=Number(results[i])
+   }
+  });
+  const list=[...groups].sort((a,b)=>a[1].hit/a[1].n-b[1].hit/b[1].n);
+  return '<section class="atlasRecap"><div class="kicker">Places in this round</div>'+
+   list.map(([p,s])=>'<div><span>'+subjectLabel(p.name)+'</span><b class="'+(s.hit===s.n?'mint':'coral')+'">'+(s.hit<s.n?'Review · ':'')+s.hit+'/'+s.n+'</b></div>').join('')+
+   '<p>Comparisons count for each place involved and once for their shared region.</p></section>'
+ }
+ return {load,weight,record,panel,line,summary,targets}
+})();
+
 // One geographic selection drives the markings, notes and entire round.
 const atlas=(()=>{
  const {entries,places,area,countries,ancestors}=atlasGuide;
@@ -1811,7 +1900,7 @@ const atlas=(()=>{
   const previous=trail.pop();
   if(previous)previous();else close()
  }
- const height=a=>a.id?196:166;
+ const height=a=>!a.id?166:a.children.length>=8?218:196;
  function frame(a,quiz=false){
   return '<div class="mapRim"><div id="atlasPane" class="'+(quiz?'testMap':'')+'"><canvas id="atlasCanvas" aria-label="Map of '+esc(a.name)+', north at the top" role="img" width="252" height="'+height(a)+'"></canvas><div id="pinLayer"></div></div></div>'
  }
@@ -1841,23 +1930,25 @@ const atlas=(()=>{
   return (note&&note!==a.clue?'<p class="atlasSmall">'+esc(note)+'</p>':'')+(labelsHere.length?'<details class="atlasAbout"><summary>Wine labels ('+labelsHere.length+')</summary>'+
    labelsHere.map(x=>'<p><b>'+esc(x.name)+'</b><br>'+esc(x.guide)+'</p>').join('')+'</details>':'')
  }
- function guide(scope){
+ function guide(scope,history){
   const {focus:a,pins,zoomed}=scope;
   if(!pins.length)return '<p class="atlasClue">No places in view. Drag the map or tap Fit to bring the pins back.</p>';
   const r=area(a);
-  const local=a.localGrapes?.map(n=>n.split(' / ')[0]).join(' · ');
+  const seen=new Set((r?.grapes||'').split(', ').map(g=>g.toLowerCase()));
+  const local=a.localGrapes?.map(n=>n.split(' / ')[0]).filter(g=>a!==r||!seen.has(g.toLowerCase())).join(' · ');
   const caption=zoomed&&a!==here?'<h3 class="atlasFocus">'+esc(a.name)+'</h3>':'';
   const bio=r?'<section class="terrain"><div class="kicker">'+esc(r.name)+' · Field notes</div>'+
    [['Grapes',r.grapes],['Climate',r.climate],['Soils',r.soil],['Styles',r.style]].map(([k,v])=>'<div><b>'+k+'</b><span>'+esc(v)+'</span></div>').join('')+'</section>':'';
   const placesHere=pins.filter(p=>p!==a);
-  const around=(!r||placesHere.length<=4)&&placesHere.length?'<dl class="atlasNotes">'+
-    placesHere.map(p=>'<div><dt>'+esc(p.name)+'</dt><dd>'+esc(p.clue)+'</dd></div>').join('')+'</dl>':'';
-  const lead=a.id?a.clue:'Tap a place on the map to explore its wines. Zoom in to narrow your quiz.';
-  return caption+'<p class="atlasClue">'+esc(lead)+'</p>'+
-   (local?'<p class="localGrapes"><b>Look for</b> '+esc(local)+'</p>':'')+
-   bio+around+localWines(a)+cellarNotes(a)+
+  const around=placesHere.length?'<dl class="atlasNotes">'+
+    placesHere.map(p=>'<div><dt>'+esc(p.name)+atlasProgress.line(p,history)+'</dt><dd>'+esc(p.clue)+'</dd></div>').join('')+'</dl>':'';
+  const lead=a.id?a.clue:'Tap a pin to explore. Zoom in to practice just the places in view.';
+  return caption+atlasProgress.panel(a,history)+'<p class="atlasClue">'+esc(lead)+'</p>'+
+   bio+(local?'<p class="localGrapes"><b>'+(a===r?'Also look for':'Look for')+'</b> '+esc(local)+'</p>':'')+
+   around+localWines(a)+cellarNotes(a)+
    (!serviceView&&practiceAreas.includes(a.name)?menuGroup([flashcards.mapLink(a),academy.areaLink(a)]):'')+
    '<details class="atlasAbout"><summary>About the map</summary><p>Tap a label or pin to explore. Pinch or use + to zoom, then drag to move. Fit restores the current area. At full size, − takes you up a level. Swipe outside the map to read more.</p>'+
+   '<p>Accuracy is saved on this device after a completed round. A comparison counts once in the shared area. A gold pin marks a recent miss. A mint pin means Strong, with at least five attempts with 80% accuracy and a correct last answer. Missed places get more practice.</p>'+
    '<p>Quizzes use the current area and the places inside it. Zooming in limits questions to places in view. Return to World and tap Fit for a worldwide round.</p>'+
    '<p>Pins mark representative locations. Boundaries are approximate. The Santorini coastline is simplified. Physical geography and country outlines from Natural Earth via World Atlas and sane-topojson. Some smaller waterways and islands are omitted at this scale.</p></details>'
  }
@@ -1932,11 +2023,11 @@ const atlas=(()=>{
  }
  function renderPlace(id,snap){
   const a=here=entries[id];
-  const current=scopeFor(a,snap?.view||fitView(a));
+  const current=scopeFor(a,snap?.view||fitView(a)),history=atlasProgress.load();
   const actions='<button id="atlasQuiz" class="primary" onclick="atlas.challenge()">'+esc(label(current))+'</button>';
   const indexKey=s=>[s.focus.id,...s.pins.map(p=>p.id)].join('/');
   let key=indexKey(current);
-  folio('Wine Atlas',header(a)+frame(a)+'<div class="sheet atlasGuide">'+guide(current)+'</div>',actions,goBack,trail.length||serviceView?'Back':'Academy','atlas',zoomTools());
+  folio('Wine Atlas',header(a)+frame(a)+'<div class="sheet atlasGuide">'+guide(current,history)+'</div>',actions,goBack,trail.length||serviceView?'Back':'Academy','atlas',zoomTools());
   if(trail.length)box.querySelector('.folioTop').insertAdjacentHTML('beforeend','<button class="atlasExit" onclick="atlas.close()">'+(serviceView?'Done':'Academy')+'</button>');
   const scene=$('atlasScene');if(scene?.getContext)atlasArt.banner(scene,a);
   atlasMap.mount(a,pinsFor(a).map(flag),visit,false,false,snap,v=>{
@@ -1948,22 +2039,43 @@ const atlas=(()=>{
     const sheet=box.querySelector('.atlasGuide'),pane=box.querySelector('.folioScroll');
     const room=pane.scrollTop>0?Math.ceil(pane.getBoundingClientRect().bottom-sheet.getBoundingClientRect().top):0;
     sheet.style.minHeight=room>0?room+'px':'';
-    sheet.innerHTML=guide(scope);key=next
+    sheet.innerHTML=guide(scope,history);key=next
    }
-   return scope.pins.map((p,i)=>({...flag(p),quiet:i>=12}))
+   return scope.pins.map((p,i)=>{
+    const stat=history.areas[p.id];
+    const shade=stat?.miss?'#ffac31':stat?.n>=5&&stat.hit/stat.n>=.8?'#29ce9c':'#d33f50';
+    return {...flag(p),color:shade,quiet:i>=12}
+   })
   })
  }
 
- // Map drills use only the bundled coordinates and the existing study clues.
- // Magnify crowded pins after fixing the roster, without changing the study map.
- function drill(scope,target){
+ // Map activities use the existing Atlas text and coordinates only.
+ // Comparisons never invent shared borders or real-world route distances.
+ // The categories reference existing field notes. Omit notes that name
+ // their own answer or need an origin outside this map to make sense.
+ const fieldTags=[];
+ for(const [topic,ids] of Object.entries({
+  'Rivers':[5,8,10,11,12,13,24,26,28,29,30,49,50,53,54,55,66,69,70,74,76,80,81,106,108,113,114,116,117,145,166,168,170,171,181,182,187,195,199],
+  'Mountains':[1,3,16,17,19,33,37,42,43,72,97,144,167,174,177,180,200,201,203,207],
+  'Climate':[14,32,38,47,93,105,107,109,111,112,115,118,119,124,126,130,131,132,137,138,140,141,142,147,148,151,152,153,154,156,157,160,169,173,186,192,205,206],
+  'Coasts & lakes':[4,15,21,22,23,25,27,31,35,39,41,46,48,71,82,83,101,103,139,149,155,176,179,184,188,193]
+ })){
+  for(const id of ids){
+   const t=entries[id];
+   if(t&&!t.clue.toLowerCase().includes(t.name.toLowerCase()))fieldTags[id]=topic
+  }
+ }
+ function drill(scope,target,slot){
   const others=mix(scope.targets.filter(p=>p!==target));
   const peers=scope.world?[]:others.filter(p=>p.parent===target.parent);
-  const choices=[target],pool=peers.length?peers:others.filter(t=>atlasMap.inFrame(scope.view,t));
-  // Keep nearby dots distinguishable. If all choices are close together
-  // the quiz camera will magnify the complete local group below.
+  const pool=peers.length?peers:others.filter(t=>atlasMap.inFrame(scope.view,t));
+  let node=scope.node,v=scope.view;
+  if(peers.length&&parent(target)!==scope.node&&!scope.zoomed){
+   node=parent(target);v=fitView(node)
+  }
+  const choices=[target];
   for(const p of pool){
-   if(choices.every(a=>distance(scope.view,a,p)>=12))choices.push(p);
+   if(choices.every(a=>distance(v,a,p)>=13))choices.push(p);
    if(choices.length===4)break
   }
   if(choices.length===1)for(const p of pool){
@@ -1971,34 +2083,57 @@ const atlas=(()=>{
    if(choices.length===4)break
   }
   const single=choices.length===1;
-  let node=scope.node,v=scope.view;
-  if(single){
-   node=parent(target)||node;v=fitView(node)
-  }else{
-   if(peers.length&&parent(target)!==scope.node&&!scope.zoomed){
-    node=parent(target);v=fitView(node)
+  const context=v;
+  const tag=fieldTags[target.id]&&!entries.some(other=>
+   other!==target&&other.id&&!paths[target.id].includes(other)&&
+   !paths[other.id].includes(scope.node)&&target.clue.includes(other.name)
+  )?fieldTags[target.id]:null;
+  if(single){node=parent(target)||node;v=fitView(node)}
+  else v=closeView(v,choices);
+  let kind=single?'drop':'find',topic='Locate',anchor=null;
+  // Keep multiple-choice names to sets of four. Smaller sets retain
+  // direct map gestures and single-pin placement.
+  if(choices.length===4){
+   if(slot%3===1){
+    anchor=pool.find(p=>!choices.includes(p)&&atlasMap.inFrame(v,p)&&distance(v,target,p)>=13&&
+      choices.slice(1).every(a=>distance(v,p,a)>distance(v,p,target)*1.35+4))
    }
-   const detail=closeView(v,choices);
-   if(detail.zoom>v.zoom)v=detail
+   if(anchor){kind='near';topic='Neighbors'}
+   else if(slot%3!==2&&tag){
+    kind='note';topic=tag
+   }else if(slot%3!==0){
+    kind='identify';topic='Identify'
+   }
   }
-  const pins=single?[]:mix(choices);
-  return {code:'MAP-'+target.id+'-'+(single?3:0),q:single?'Where is '+target.name+'?':'Find '+target.name+' on the map.',
+  // On a small map, recall the point from its field note with a
+  // single placement instead of padding a short list of written options.
+  if(!single&&tag&&choices.length<4&&slot%3===1&&choices.every(p=>p===target||distance(context,target,p)>=32)){
+   kind='trace';topic=tag;v=context
+  }
+  const pins=single||kind==='trace'?[]:mix(choices);
+  const q=single?'Where is '+target.name+'?':(kind==='note'||kind==='trace')?target.clue:
+   kind==='near'?'Which letter is closest to the gold pin for '+anchor.name+' on this map?':
+   kind==='identify'?'Which place does the gold pin mark?':'Find '+target.name+' on the map.';
+  const suffix={drop:3,find:0,identify:1,near:2,note:4,trace:5}[kind];
+  return {code:'MAP-'+target.id+'-'+suffix+(anchor?'-'+anchor.id:''),q,
    a:target.name,options:pins.map(t=>t.name),why:target.clue,
-   map:{node,view:v,target,pins}}
+   map:{node,view:v,target,pins,kind,topic,anchor}}
  }
- function deckFor(scope,priority){
+ function deckFor(scope,priority,turn=0){
   const ranked=list=>mix(list).sort((a,b)=>priority(a)-priority(b));
-  const rows=ranked(scope.rows);
   const n=scope.count;
-  // Leave room for hands-on practice in longer rounds, including World.
-  const deck=rows.slice(0,scope.targets.length>1&&n===5?4:n);
+  if(!n)return [];
+  const mapSlots=scope.targets.length>1?Math.min(scope.targets.length,Math.max(n-scope.rows.length,Math.ceil(n/2))):scope.rows.length?0:1;
+  const deck=ranked(scope.rows).slice(0,n-mapSlots);
   const candidates=scope.targets.map(p=>({p,code:'MAP-'+p.id+'-'+(scope.targets.length===1?3:0)}));
+  let slot=turn;
   for(const {p} of ranked(candidates)){
    if(deck.length>=n)break;
-   deck.push(drill(scope,p))
+   deck.push(drill(scope,p,slot++))
   }
   return deck
  }
+
  function challenge(){
   if(box.dataset.page!=='atlas')return;
   const scope=scopeFor(here,atlasMap.snapshot()?.view||fitView(here));
@@ -2008,12 +2143,15 @@ const atlas=(()=>{
   bankPractice.start('Atlas',back,scope)
  }
  function mountDrill(r,grade,pick){
-  const {node,view,target,pins}=r.map,done=!!pick;
+  const {node,view,target,pins,kind,anchor}=r.map,done=!!pick;
   const flags=(pins.length?pins:done?[target]:[]).map((p,i)=>{
    const mark=done?(p===target?'hit':p.name===pick.name?'miss':''):'';
+   if(kind==='identify'&&!done)return {place:p,letter:true,quiet:p!==target,label:'?',frozen:true,color:p===target?'#ffbe37':'#594361'};
    return {place:p,letter:!done,label:done?p.name:'ABCD'[i],mark,color:mark==='hit'?'#20ab6d':'#b22e42'}
   });
+  if(anchor)flags.push({place:anchor,label:done?anchor.name:'★',letter:!done,frozen:true,color:'#ffc348',mark:'anchor'});
   function tap(x,y){
+   if(kind==='identify')return;
    if(pins.length){
     const p=pins.find(t=>t.id===x);
     if(p)grade({name:p.name})
@@ -2025,44 +2163,37 @@ const atlas=(()=>{
   atlasMap.mount(node,flags,tap,true,done,{id:node.id,view});
   if(done&&!pins.length&&!pick.name)$('atlasPane').insertAdjacentHTML('beforeend','<span class="mapGuess" aria-label="Your guess" style="left:'+pick.x+'%;top:'+pick.y+'%">×</span>')
  }
- return {open,visit,close,out,returnMap,challenge,frame,mountDrill,deckFor,scopeFor}
+ return {open,visit,close,out,returnMap,challenge,frame,mountDrill,deckFor,scopeFor,fieldTags}
 })();
 const bankPractice=(()=>{
- let deck,i,choice,order,correct,exit,title,again,won,atlasRound,finished;
- function history(){
-  try{
-   const saved=JSON.parse(read('sommAtlasHistoryV2'));
-   if(Array.isArray(saved?.ids)&&Array.isArray(saved?.recent))return saved
-  }catch{}
-  return {ids:[],recent:[],legacy:Math.max(0,Number(read('sommAtlasCorrectV1'))||0)}
- }
+ let deck,i,choice,order,correct,exit,title,again,results,atlasRound,finished;
+
  function start(route,back,scope){
-  atlasRound=route==='Atlas';won=[];finished=false;
-  const h=history(),priority=r=>Number(h.ids.includes(r.code))*2+Number(h.recent.includes(r.code));
+  atlasRound=route==='Atlas';results=[];finished=false;
+  const h=atlasRound?atlasProgress.load():null,priority=r=>atlasProgress.weight(h,r);
   title=atlasRound?(scope.world?'World quiz':scope.title):route;
   exit=()=>{if(atlasRound)atlasMap.release();back()};
   again=()=>start(route,back,scope);
-  deck=atlasRound?atlas.deckFor(scope,priority):mix(poolFor(route)).slice(0,5);
+  deck=atlasRound?atlas.deckFor(scope,priority,h.turn):mix(poolFor(route)).slice(0,5);
   i=0;correct=0;draw()
  }
  function draw(){
   if(atlasRound)atlasMap.release();
   const r=deck[i];
   if(!r){
-   if(atlasRound&&!finished){
-    const h=history();h.ids=[...new Set([...h.ids,...won])];h.recent=deck.map(r=>r.code);
-    if(storeValue('sommAtlasHistoryV2',JSON.stringify(h)))storeValue('sommAtlasCorrectV1',String(h.legacy+h.ids.length))
-   }
+   const saved=!atlasRound||finished||atlasProgress.record(deck,results);
+   const recap=atlasRound?(saved?'':'<p role="status">Progress could not be saved on this device.</p>')+atlasProgress.summary(deck,results):'';
    finished=true;
-   return folio(title,'<div class="sheet"><h3>'+correct+' / '+deck.length+' correct</h3></div>',
+   return folio(title,'<div class="sheet"><h3>'+correct+' / '+deck.length+' correct</h3>'+recap+'</div>',
     '<button class="primary" onclick="bankPractice.more()">Practice again</button>',exit,'Back','bankPractice')
   }
   order=r.map?r.options:mix(r.options);choice=null;
   Studio.start(r);
-  const buttons=order.map((x,j)=>'<button class="lessonChoice" onclick="bankPractice.answer('+j+')"><b>'+'ABCD'[j]+'</b>'+(r.map?'':'<span>'+subjectLabel(x)+'</span>')+'</button>').join('');
-  const content='<div class="lessonQuiz"><div class="quizMeter">'+(i+1)+' of '+deck.length+'</div><p class="geoPrompt">'+subjectLabel(r.q)+'</p>'+
+  const named=r.map&&['note','identify'].includes(r.map.kind);
+  const buttons=order.map((x,j)=>'<button class="lessonChoice" onclick="bankPractice.answer('+j+')"><b>'+'ABCD'[j]+'</b>'+(r.map&&!named?'':'<span>'+subjectLabel(x)+'</span>')+'</button>').join('');
+  const content='<div class="lessonQuiz"><div class="quizMeter">'+(i+1)+' of '+deck.length+(atlasRound?'<span class="taskType">'+(r.map?.topic||'Geography')+'</span>':'')+'</div><p class="geoPrompt">'+(r.map?.kind==='note'?'<b>Match this field note</b><br>':r.map?.kind==='trace'?'<b>Place this field note on the map</b><br>':'')+subjectLabel(r.q)+'</p>'+
    (r.map?atlas.frame(r.map.node,true):'')+'<div id="bankOptions" class="lessonOptions">'+(r.map?
-    (buttons?'<div class="pinChoices">'+buttons+'</div>':'<p class="pinHint">Tap the map to place your pin.</p>'):buttons)+'</div></div>';
+    (buttons?(named?buttons:'<div class="pinChoices">'+buttons+'</div>'):'<p class="pinHint">Tap the map to place your pin.</p>'):buttons)+'</div></div>';
   folio(title,content,'<button hidden class="primary" id="bankNext" onclick="bankPractice.next()">Continue</button>',exit,'Back','bankPractice');
   if(r.map)atlas.mountDrill(r,grade)
  }
@@ -2073,13 +2204,13 @@ const bankPractice=(()=>{
   if(choice!==null||finished||!$('bankOptions'))return;
   choice=pick.name;const r=deck[i],ok=r.a===choice;
   Studio.record(r,atlasRound?'Atlas':'Blind tasting practice',ok?'correct':'incorrect',choice);
-  if(ok){
-   correct++;
-   if(atlasRound)won.push(r.code)
-  }
+  if(ok)correct++;
+  if(atlasRound)results.push(ok);
   if(r.map)atlas.mountDrill(r,null,pick);
   const letter=r.map&&order.length?'ABCD'[order.indexOf(r.a)]+' · ':'';
-  $('bankOptions').innerHTML='<strong class="'+(ok?'mint':'coral')+'">'+(ok?'Correct':'Answer')+' · '+letter+subjectLabel(r.a)+'</strong><p>'+subjectLabel(r.why)+'</p>';
+  const contrast=r.map?.kind==='note'&&!ok?r.map.pins.find(t=>t.name===pick.name):null;
+  const feedback=r.map?.kind==='trace'?(ok?'You found the right location.':'The green pin shows the location.'):r.map?.kind==='note'?(contrast?'Your pick · '+contrast.name+' — '+contrast.clue:'Matched the field note.'):r.why;
+  $('bankOptions').innerHTML='<strong class="'+(ok?'mint':'coral')+'">'+(ok?'Correct':'Answer')+' · '+letter+subjectLabel(r.a)+'</strong><p>'+subjectLabel(feedback)+'</p>';
   QuestionFeedback.mount($('bankOptions'),r,atlasRound?'Atlas':'Blind tasting practice',title);
   $('bankNext').hidden=false
  }

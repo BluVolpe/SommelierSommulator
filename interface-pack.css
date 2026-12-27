@@ -3990,3 +3990,41 @@ body.contrast #box .cellarSwitcher button{border-color:#e5ad72}
 #box[data-page=bankPractice] .mapRim+#bankOptions>strong{margin-top:12px}
 #box[data-page=bankPractice] #bankOptions p{margin:4px 0 8px;line-height:1.4}
 body.largeText #box .atlasNotes dd,body.largeText #box .atlasGuide .terrain,body.largeText #box .localGrapes{font-size:18px}
+
+/* Field guide and position feedback. Labels keep their existing tap areas. */
+#box[data-page=atlas] .mapRim{padding:4px;background:#bc874b;border-color:#ffe1a0;box-shadow:inset 0 0 0 2px #563138}
+#box[data-kind=folio] #pinLayer .pinLabel{border-radius:4px;background:#361c32eF;border-color:#f9d48b;box-shadow:0 2px 0 #211226ad;letter-spacing:0}
+#box[data-kind=folio] #pinLayer .letterPin{background:#861f3a}
+#box[data-kind=folio] #pinLayer .pinLabel.anchor{color:#ffde81;border-color:#ffe4a4;background:#52361d}
+#box[data-kind=folio] #pinLayer .pinLabel.hit{background:#09614f}
+#box[data-kind=folio] #pinLayer .pinLabel.miss{background:#96304b}
+#box .atlasProgress{margin:12px 0 3px;color:#e9ddcf;font-size:14px}
+#box .atlasProgress>div,#box .atlasRecap>div{display:flex;gap:8px;align-items:center;justify-content:space-between}
+#box .atlasProgress b,#box .placeRate{color:#a7e1ca}
+#box .atlasProgress progress{margin:6px 0 0;appearance:none;-webkit-appearance:none;display:block;height:5px;width:100%;border:0;background:#4e3848;border-radius:6px;overflow:hidden;accent-color:#88d6bc}
+#box .atlasProgress progress::-webkit-progress-bar{background:#4e3848}
+#box .atlasProgress progress::-webkit-progress-value{background:#88d6bc}
+#box .atlasProgress progress::-moz-progress-bar{background:#88d6bc}
+#box .atlasGuide .terrain{background:linear-gradient(125deg,#382638,#292335);padding-inline:13px;border-color:#6e4b51}
+#box .atlasGuide .terrain .kicker{letter-spacing:1px}
+#box .atlasNotes dt{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;justify-content:space-between}
+#box .atlasNotes .placeRate{font:600 13px/1.2 system-ui;font-variant-numeric:tabular-nums}
+#box .atlasNotes dd{line-height:1.42;margin-top:4px}
+#box .atlasRecap{margin:14px 0;border:1px solid #594258;border-radius:10px;padding:4px 13px;background:#292134}
+#box .atlasRecap>div{padding:10px 0}
+#box .atlasRecap>div+div{border-top:1px solid #584053}
+#box .atlasRecap b{white-space:nowrap;font-size:14px}
+#box .atlasRecap p{font-size:14px;color:var(--note)}
+#box .taskType{color:#99dbbf;font-size:14px}
+#box[data-page=bankPractice] .lessonQuiz .geoPrompt b{display:inline-block;font:700 13px/1.25 system-ui;color:#782444;margin-bottom:4px}
+#box[data-page=bankPractice] .mapRim+#bankOptions{margin-top:8px}
+#box[data-page=bankPractice] .mapRim+#bankOptions .lessonChoice{margin-block:0}
+#box[data-page=bankPractice] .mapRim+#bankOptions:has(>.lessonChoice){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}
+#box[data-page=bankPractice] .mapRim+#bankOptions>.lessonChoice{min-width:0;padding:8px;gap:6px;overflow-wrap:anywhere;font-size:15px}
+#box[data-page=bankPractice] .mapRim+#bankOptions>.lessonChoice span{min-width:0}
+@media(max-width:350px){
+ #box[data-page=bankPractice] .mapRim+#bankOptions:has(>.lessonChoice){grid-template-columns:1fr}
+ #box .atlasRecap{font-size:15px}
+}
+body.largeText #box[data-page=bankPractice] .mapRim+#bankOptions:has(>.lessonChoice){grid-template-columns:1fr}
+body.largeText #box[data-page=bankPractice] .mapRim+#bankOptions>.lessonChoice{font-size:18px}
