@@ -166,3 +166,17 @@ body.largeText #box :is(.qf-label small,#sommSharing p){font-size:17px}
 @media (max-height:670px){.setupInner img {width:54px;height:54px}.setupLabel {margin:2px auto 8px}.shareChoices {margin:12px 0 6px}}
 @media (max-width:344px){.shareChoices {grid-template-columns:1fr}}
 
+
+#box #sommSharing{overflow-wrap:anywhere;text-align:left}
+#box #sommSharing [hidden]{display:none!important}
+#box #sommSharing p,#box #sommSharing .ageCheck,#box #sommSharing summary{font:16px/1.45 system-ui}
+#box #sommSharing .ageCheck{display:flex;gap:12px;align-items:center;padding:12px 0;color:#fff2d6;cursor:pointer}
+#box #sommSharing .ageCheck input{width:24px;height:24px;min-width:24px;accent-color:#edc180;appearance:auto}
+#box #sommSharing .privacyChoice{padding:14px 0;border-top:1px solid #886950}
+#box #sommSharing h4{display:flex;justify-content:space-between;font:600 17px/1.35 system-ui;color:#ffda9a;margin:0}
+#box #sommSharing h4 b{color:#a9dfc2}
+#box #sommSharing .privacyChoice button{width:100%;min-height:46px;font-size:16px;white-space:normal}
+#box #sommSharing button:disabled{opacity:.62}
+#box #sommSharing summary{color:#ffdda6;cursor:pointer;padding:12px 0}
+#box #sommSharing .supportAddress{margin-top:0}
+#box #sommSharing #privacy-result{color:#afe3cc}

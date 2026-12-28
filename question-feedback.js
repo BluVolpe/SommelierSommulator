@@ -60,7 +60,7 @@ const QuestionFeedback = (() => {
     let id=index.get(key), current=votes.get(id), reason=current?.reason||'';
     const root=el('section','qf'), line=el('div','qf-line'), controls=el('div','qf-controls');
     const label=el('div','qf-label','Was this question helpful?');
-    label.append(el('small','','Saved on this device only'));
+    const hint=el('small','','');label.append(hint);
     const status=el('div','qf-status');
     status.setAttribute('role','status');
     root.setAttribute('aria-label','Optional question feedback');
@@ -77,7 +77,7 @@ const QuestionFeedback = (() => {
       });
       list.append(b);return [code,b];
     });
-    extra.append(el('div','qf-caption','Choose a reason to save locally'),list);
+    const caption=el('div','qf-caption','');extra.append(caption,list);
     controls.append(up,down);line.append(label,controls);root.append(line,extra,status);
     function show(node) {
       // Only scroll the nearby result pane after an explicit request for more controls.
@@ -87,6 +87,8 @@ const QuestionFeedback = (() => {
       if (b.bottom>a.bottom) pane.scrollTop+=Math.min(b.bottom-a.bottom+8,Math.max(0,b.top-a.top-6));
     }
     function paint() {
+      hint.textContent=Studio.sharingRatings?'Tap to send to BluVIII Studios':'Saved on this device only';
+      caption.textContent=Studio.sharingRatings?'Tap to share a reason':'Choose a reason to save locally';
       const value=current?.vote||0;
       up.setAttribute('aria-pressed',String(value===1));
       down.setAttribute('aria-pressed',String(value===-1));
@@ -124,7 +126,7 @@ const QuestionFeedback = (() => {
     finish();
     front('Question feedback','<div id="qf-history"></div>',()=>preferences(true),'','Settings');
     const view=document.getElementById('qf-history');
-    const help=el('div','qf-copy','New ratings stay on this device. Earlier reports may have reached the studio. Remove a report here to request withdrawal. Reconnect and wait for any pending requests before clearing data. An export contains ratings and earlier comments. Only share it with someone you trust.');
+    const help=el('div','qf-copy','Sharing starts off. Turning on ratings sends new taps and reasons. Turning it off and erasing clears shared copies. Earlier reports may have reached the studio. Remove a report here to request withdrawal. Reconnect and wait for any pending requests before clearing data. An export contains ratings and earlier comments. Only share it with someone you trust.');
     const notice=el('div','qf-hint');notice.setAttribute('role','status');
     const send=button('qf-share','Share feedback file',async()=>{
       send.disabled=true;notice.textContent='';
@@ -158,7 +160,7 @@ const QuestionFeedback = (() => {
           row.remove();total();redraw();
           if(!items.children.length)page();
         });
-        row.append(el('div','qf-caption',(earlier.has(v.id)?'Earlier report':'Local')+' · '+v.mode+' · '+(v.vote===1?'Helpful':reasons[v.reason]||'Unhelpful')),
+        row.append(el('div','qf-caption',(earlier.has(v.id)?'Earlier report':Studio.syncState(v))+' · '+v.mode+' · '+(v.vote===1?'Helpful':reasons[v.reason]||'Unhelpful')),
           el('div','qf-copy',v.prompt));
         if (v.note) row.append(el('div','qf-comment',v.note));
         row.append(remove);items.append(row);
