@@ -593,29 +593,19 @@ function skipServiceWait(){
 }
 ;
 /* piano.js */
-// Use a single audio element across shifts. Start on a user gesture for mobile browsers.
+// Button and answer effects only.
 const piano=(()=>{
- const track=new Audio();
- track.preload='none';
- track.loop=true;
- track.src='lounge.mp3?v=4d9241cbe52c1202';
- let muted=false,started=false;
+ let muted=false;
  try{muted=localStorage.getItem('sommPianoMuted')==='1'}catch{}
  // Brief sine tones with rounded attacks. Reuse one context for the whole game.
- const levels={music:55,effects:80};
+ const levels={effects:80};
  for(const key of Object.keys(levels))try{
   const saved=localStorage.getItem('sommVolume.'+key);
   if(saved!==null&&/^([0-9]{1,2}|100)$/.test(saved))levels[key]=Number(saved)
  }catch{}
- let context,bus,musicBus,nextTap=0;
+ let context,bus,nextTap=0;
  function applyLevels(){
   const enabled=!muted&&!document.hidden;
-  const volume=enabled?levels.music/100:0;
-  if(musicBus){
-   musicBus.gain.cancelScheduledValues(context.currentTime);
-   musicBus.gain.setTargetAtTime(volume,context.currentTime,.012)
-  }
-  else track.volume=volume;
   if(bus){bus.gain.cancelScheduledValues(0);bus.gain.value=enabled?levels.effects/100:0}
  }
  function connect(){
@@ -625,14 +615,6 @@ const piano=(()=>{
    context=new Engine();
    bus=context.createGain();
    bus.connect(context.destination);
-   // A separate gain node keeps music adjustable on mobile Safari.
-   try{
-    const gain=context.createGain();
-    context.createMediaElementSource(track).connect(gain).connect(context.destination);
-    musicBus=gain;
-    track.volume=1;
-    gain.gain.value=levels.music/100
-   }catch{}
    bus.gain.value=levels.effects/100
   }
   if(context.state!=='running')context.resume().catch(()=>{});
@@ -663,17 +645,11 @@ const piano=(()=>{
   }catch{} // Sound is optional even on browsers that block Web Audio.
  }
  function silence(){
-  track.pause();
   if(bus)bus.gain.setTargetAtTime(0,context.currentTime,.004)
- }
- function play(){
-  if(muted||document.hidden||!levels.music)return;
-  try{connect()}catch{}
-  if(track.paused)track.play()?.catch(()=>{})
  }
  function controls(){
   return '<div class="mixer">'+Object.entries(levels).map(([key,value])=>
-   `<label><span>${key==='music'?'Music':'Buttons & answers'}</span>
+   `<label><span>Buttons & answers</span>
    <span class="percent" aria-hidden="true">${value}%</span>
    <input type="range" min="0" max="100" value="${value}" data-volume="${key}" aria-valuetext="${value}%"
     oninput="piano.adjust(this)" onchange="settingsStore.flush()" onblur="settingsStore.flush()"></label>`
@@ -687,23 +663,17 @@ const piano=(()=>{
   input.previousElementSibling.textContent=value+'%';
   input.setAttribute('aria-valuetext',value+'%');
   settingsStore.stage('sommVolume.'+key,input.value);
-  started=true;
-  if(key==='music'&&!value)track.pause();
   applyLevels();
-  if(key==='music')play();
   if(key==='effects')cue('tap')
  }
  function gesture(e){
   if(e.target.closest?.('#pianoToggle,.mixer,#sound'))return;
-  started=true;
-  play();
   if(e.type==='click'&&e.target.closest?.('button')&&!e.target.closest('.opts'))cue('tap')
  }
  document.addEventListener('click',gesture,true);
  document.addEventListener('keydown',gesture,true);
  function resume(){
   applyLevels();
-  if(started)play()
  }
  applyLevels();
  document.addEventListener('visibilitychange',()=>document.hidden?silence():resume());
@@ -713,7 +683,7 @@ const piano=(()=>{
   muted=on;
   settingsStore.set('sommPianoMuted',muted?'1':'0');
   if(muted)silence();
-  else{started=true;resume()}
+  else resume()
  }}
 })();
 ;

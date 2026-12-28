@@ -7,7 +7,7 @@ const QuestionFeedback = (() => {
     explanation:'Unhelpful explanation', choices:'Unrealistic choices', level:'Difficulty feels off',
     repeat:'Too repetitive', other:'Other'
   });
-  const votes=new Map(), index=new Map();
+  const votes=new Map(), index=new Map(), earlier=new Set();
   function identity(r) {
     // Sort a copy. Shuffling answers or changing mode never creates an extra vote.
     return JSON.stringify([r.edition,r.code,r.prompt,r.answer,[...r.options].sort(),r.why]);
@@ -16,7 +16,8 @@ const QuestionFeedback = (() => {
     try {
       const {proof,pending,...v}=JSON.parse(raw);
       if (prefix+v.id!==k || ![1,0,-1].includes(v.vote) || !Number.isSafeInteger(v.seq)) continue;
-      if (v.vote) index.set(identity(v),v.id);
+      if (v.vote && !proof) index.set(identity(v),v.id);
+      if(proof && v.vote)earlier.add(v.id);
       votes.set(v.id,v);
     } catch {} // A damaged record must never stop a shift from loading.
   }
@@ -26,7 +27,8 @@ const QuestionFeedback = (() => {
     // A retraction retains only the information needed to cancel an earlier export.
     const v = fields ? {...base,...fields} : {...base,vote:0};
     if(!Studio.putVote(v))return null;
-    if(last?.vote)index.delete(identity(last));
+    if(last?.vote&&index.get(identity(last))===id)index.delete(identity(last));
+    earlier.delete(id);
     if(v.vote)index.set(identity(v),id);
     votes.set(id,v);return v;
   }
@@ -58,7 +60,7 @@ const QuestionFeedback = (() => {
     let id=index.get(key), current=votes.get(id), reason=current?.reason||'';
     const root=el('section','qf'), line=el('div','qf-line'), controls=el('div','qf-controls');
     const label=el('div','qf-label','Was this question helpful?');
-    label.append(el('small','','Tap to send to BluVIII Studios · 18+'));
+    label.append(el('small','','Saved on this device only'));
     const status=el('div','qf-status');
     status.setAttribute('role','status');
     root.setAttribute('aria-label','Optional question feedback');
@@ -71,25 +73,11 @@ const QuestionFeedback = (() => {
     const buttons=Object.entries(reasons).map(([code,text])=>{
       const b=button('qf-reason',text,()=>{
         reason=reason===code?'':code;
-        if (reason!=='other') note.value='';
         save(-1);
-        if (reason==='other') show(note);
       });
       list.append(b);return [code,b];
     });
-    const note=el('textarea','qf-note');
-    note.maxLength=300;note.rows=3;
-    note.setAttribute('aria-label','Other reason, up to 300 characters');
-    note.placeholder='What could we improve?';
-    note.value=current?.note||'';
-    const field=el('div','qf-field'), count=el('div','qf-count');
-    const done=button('qf-done','Send note',()=>{save(-1,true);note.blur()});
-    function counter(){count.textContent=note.value.length+' / 300';done.disabled=note.value===(current?.note||'')}
-    note.addEventListener('input',counter);
-    const foot=el('div','qf-foot');
-    foot.append(count,done);
-    field.append(note,foot,el('div','qf-hint','Please leave out personal details.'));
-    extra.append(el('div','qf-caption','Tap a reason to share it (optional)'),list,field);
+    extra.append(el('div','qf-caption','Choose a reason to save locally'),list);
     controls.append(up,down);line.append(label,controls);root.append(line,extra,status);
     function show(node) {
       // Only scroll the nearby result pane after an explicit request for more controls.
@@ -103,22 +91,22 @@ const QuestionFeedback = (() => {
       up.setAttribute('aria-pressed',String(value===1));
       down.setAttribute('aria-pressed',String(value===-1));
       down.setAttribute('aria-expanded',String(value===-1));
-      extra.hidden=value!==-1;field.hidden=reason!=='other';
+      extra.hidden=value!==-1;
       buttons.forEach(([code,b])=>b.setAttribute('aria-pressed',String(reason===code)));
-      counter();
+
       status.textContent=current?Studio.syncState(current)+(value?' · Tap again to undo':''):'';
     }
     redraw=()=>{if(root.isConnected)paint()};
-    function save(value,explicit=false) {
+    function save(value) {
       id??=Studio.id();
       const next=update(id,value?{...info,mode,detail:String(detail||'').slice(0,360),build:Studio.build,
-        vote:value,reason,note:explicit&&reason==='other'?note.value.slice(0,300):''}:null);
-      if(!next){status.textContent='Storage unavailable. Feedback was not sent.';return}
+        vote:value,reason,note:''}:null);
+      if(!next){status.textContent='Could not save this rating. Reopen the game to refresh.';return}
       current=next;paint();
     }
     function rate(n) {
       const value=current?.vote===n?0:n;
-      reason='';note.value='';
+      reason='';
       save(value);
       if (value===-1) show(list);
     }
@@ -130,13 +118,13 @@ const QuestionFeedback = (() => {
     return {format:'sommulator-feedback/1',votes:Array.from(votes.values())};
   }
   function settings() {
-    return '<button onclick="QuestionFeedback.open()">Question feedback<small>'+index.size+(index.size===1?' rating':' ratings')+'</small></button>';
+    return '<button onclick="QuestionFeedback.open()">Question feedback<small>'+(index.size+earlier.size)+(index.size+earlier.size===1?' rating':' ratings')+'</small></button>';
   }
   function open() {
     finish();
     front('Question feedback','<div id="qf-history"></div>',()=>preferences(true),'','Settings');
     const view=document.getElementById('qf-history');
-    const help=el('div','qf-copy','Each thumb sends the question, rating, mode, version, platform, time and a random rating ID to BluVIII Studios. Reasons are shared when tapped. Written comments require Send note. Offline changes sync when you reconnect. Your profile, scores and journal stay private.');
+    const help=el('div','qf-copy','New ratings stay on this device. Earlier reports may have reached the studio. Remove a report here to request withdrawal. Reconnect and wait for any pending requests before clearing data. An export contains ratings and earlier comments. Only share it with someone you trust.');
     const notice=el('div','qf-hint');notice.setAttribute('role','status');
     const send=button('qf-share','Share feedback file',async()=>{
       send.disabled=true;notice.textContent='';
@@ -153,11 +141,11 @@ const QuestionFeedback = (() => {
     });
     send.disabled=votes.size===0;
     const tally=el('div','qf-tally');
-    function total(){tally.textContent=index.size===0?'No ratings yet':index.size+' question'+(index.size===1?'':'s')+' rated'}
+    function total(){const n=index.size+earlier.size;tally.textContent=n?n+' rating'+(n===1?'':'s'):'No ratings yet'}
     total();
-    const pending=el('div','qf-hint');redraw=()=>{pending.textContent=Studio.queued?Studio.queued+' changes waiting to sync. Reconnect before clearing local data.':'No pending changes.'};
+    const pending=el('div','qf-hint');redraw=()=>{pending.textContent=Studio.queued?Studio.queued+' withdrawal requests waiting to sync. Reconnect before clearing local data.':'No pending changes.'};
     redraw();
-    view.append(tally,help,pending,el('div','qf-hint','Remove a rating here to withdraw it from the studio inbox. Exported copies you shared separately cannot be recalled.'));
+    view.append(tally,help,pending,el('div','qf-hint','Removing a local rating clears it here. Exported copies cannot be recalled.'));
     const entries=[...votes.values()].filter(v=>v.vote).sort((a,b)=>b.updated.localeCompare(a.updated));
     let pos=0;
     const items=el('div','qf-items'),more=button('qf-more','Show more',page);
@@ -165,12 +153,12 @@ const QuestionFeedback = (() => {
     function page() {
       for (const v of entries.slice(pos,pos+20)) {
         const row=el('div','qf-item');
-        const remove=button('qf-remove','Remove',()=>{
+        const remove=button('qf-remove',earlier.has(v.id)?'Withdraw':'Remove',()=>{
           if(!update(v.id,null)){notice.textContent='Could not save this change.';return}
           row.remove();total();redraw();
           if(!items.children.length)page();
         });
-        row.append(el('div','qf-caption',v.mode+' · '+(v.vote===1?'Helpful':reasons[v.reason]||'Unhelpful')),
+        row.append(el('div','qf-caption',(earlier.has(v.id)?'Earlier report':'Local')+' · '+v.mode+' · '+(v.vote===1?'Helpful':reasons[v.reason]||'Unhelpful')),
           el('div','qf-copy',v.prompt));
         if (v.note) row.append(el('div','qf-comment',v.note));
         row.append(remove);items.append(row);
