@@ -4501,6 +4501,7 @@ function selectTitle(i){
  buttons.forEach((btn,j)=>btn.classList.toggle('chosen',j===focusIndex))
 }
 function titleKeys(e){
+ if($('lobby').inert)return;
  if(['ArrowDown','ArrowUp','ArrowLeft','ArrowRight'].includes(e.key)){
   e.preventDefault();
   const modes=[...$('choices').children];

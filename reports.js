@@ -3,7 +3,7 @@
 const Studio=(()=>{
  const native=typeof Blu!=='undefined',platform=native?'ios':'web',policy='somm-1';
  const base='https://sommulator-feedback-bluviii.sableoatcake2048.chatgpt.site';
- const edition=String(phoneBank.version),build=native?Blu.build:'Web 137';
+ const edition=String(phoneBank.version),build=native?Blu.build:'Web 138';
  const prefix='sommVoteV1.',pending=new Set();
  const valid=x=>typeof x==='string'&&/^[a-f0-9]{32}$/.test(x);
  const store=()=>native?Blu.storage:localStorage;
@@ -274,6 +274,90 @@ const Studio=(()=>{
    if(byVote.has(v.id))return status.get(v.id)||'Saved here · Removal available';
    return status.get(v.id)?.includes('not confirmed')?status.get(v.id):'Saved on this device'
  }
+ // Acknowledging this screen is local. It cannot authorize either kind of sharing.
+ const seenKey='sommSharingWelcomeV2';
+ let welcome=null;
+ function seenWelcome(){
+   if(read(seenKey)===true)return true;
+   try{return !native&&sessionStorage.getItem(seenKey)==='seen'}catch{return false}
+ }
+ function closeWelcome(remember){
+   if(!welcome)return;
+   if(remember&&!write(seenKey,true)&&!native){
+     try{sessionStorage.setItem(seenKey,'seen')}catch{}
+   }
+   const overlay=welcome;welcome=null;overlay.remove();
+   const lobby=document.getElementById('lobby');
+   if(lobby&&!document.getElementById('studio')){
+     lobby.inert=false;
+     lobby.querySelector('#choices button')?.focus({preventScroll:true})
+   }
+ }
+ function welcomeScreen(){
+   if(welcome||seenWelcome()||!document.documentElement||document.documentElement.hasAttribute('data-opening'))return;
+   const overlay=document.createElement('section');
+   overlay.id='sommSetup';overlay.inert=true;
+   overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');
+   overlay.setAttribute('aria-labelledby','shareTitle');overlay.setAttribute('aria-describedby','welcomePurpose');
+   const row=(k,title,details)=>'<button type="button" class="startChoice" id="choose-'+k+'" role="switch" aria-checked="false" aria-labelledby="label-'+k+'" aria-describedby="desc-'+k+'" disabled>'+
+    '<span><strong id="label-'+k+'">'+title+'</strong><small id="desc-'+k+'">'+details+'</small></span><i aria-hidden="true"></i></button>';
+   overlay.innerHTML='<div class="setupInner">'+
+     '<div class="wineDivider" aria-hidden="true"><svg viewBox="0 0 15 22" shape-rendering="crispEdges"><path fill="#fada9b" d="M1 0h13v9h-2v2h-3v7h4v-1h2v5H0v-5h2v1h4v-7H3V9H1z"/><path fill="#3c2332" d="M3 2h9v6H3z"/><path fill="#d2475b" d="M3 5h9v4H3z"/><path fill="#ffad86" d="M4 5h1v3H4z"/></svg></div>'+
+     '<h1 tabindex="-1" id="shareTitle">Privacy &amp; sharing</h1>'+
+     '<p id="welcomePurpose">Help BluVIII Studios improve questions, or play privately. Both choices are optional and last only for this session.</p>'+
+     '<label class="adultRow"><input type="checkbox" id="adult-check" autocomplete="off"><span>I’m 18 or older and can consent where I live.</span></label>'+
+     '<div class="startList">'+
+     row('stats','Answer statistics','Results, wrong choices and time rounded to five seconds.')+
+     row('rating','Question ratings','Future thumbs up or down and any reason you select.')+'</div>'+
+     '<p class="welcomeTerms">Shared entries expire after 30 days. Stop sharing and erase them in Settings.</p>'+
+     '<div class="startActions"><button id="stayPrivate" type="button">Play privately</button><button id="startSharing" type="button" disabled>Share selected</button></div>'+
+     '<div class="startSupport">'+privacy()+'</div></div>';
+   const find=id=>overlay.querySelector('#'+id),age=find('adult-check'),confirm=find('startSharing');
+   const kinds=['stats','rating'],selected=k=>find('choose-'+k).getAttribute('aria-checked')==='true';
+   const validate=()=>{
+     for(const k of kinds){
+       const button=find('choose-'+k);
+       button.disabled=!age.checked;
+       if(!age.checked)button.setAttribute('aria-checked','false')
+     }
+     confirm.disabled=!age.checked||!kinds.some(selected)
+   };
+   age.checked=false;validate();
+   age.addEventListener('change',validate);
+   for(const k of kinds)find('choose-'+k).addEventListener('click',()=>{
+     if(!age.checked)return;
+     find('choose-'+k).setAttribute('aria-checked',String(!selected(k)));
+     validate()
+   });
+   find('stayPrivate').addEventListener('click',()=>closeWelcome(true));
+   confirm.addEventListener('click',()=>{
+     if(!age.checked||!kinds.some(selected)||welcome!==overlay)return;
+     for(const k of kinds)if(selected(k))allow(k);
+     closeWelcome(true)
+   });
+   overlay.addEventListener('keydown',e=>{
+     e.stopPropagation();
+     if(e.key==='Escape'){e.preventDefault();closeWelcome(true)}
+   });
+   welcome=overlay;
+   document.body.append(overlay)
+ }
+ function afterStudio(){
+   document.body.classList.remove('studioActive');
+   const lobby=document.getElementById('lobby');
+   if(!document.documentElement?.hasAttribute('data-opening')){
+     if(!welcome&&document.documentElement)welcomeScreen();
+     if(welcome&&seenWelcome())closeWelcome(false)
+   }
+   lobby.inert=!!welcome;
+   if(welcome){
+     welcome.inert=false;
+     welcome.querySelector('#shareTitle').focus({preventScroll:true})
+   }
+ }
+ if(!native)window.addEventListener('storage',e=>{
+   if(e.key===seenKey&&e.newValue==='true')closeWelcome(false)
+ });
  const privacy=()=>native?'<button class="sommLink" type="button" onclick="Blu.about()">Privacy &amp; support</button>':'<a class="sommLink" href="'+base+'/privacy" target="_blank" rel="noopener noreferrer">Privacy &amp; support</a>';
  function settings(){
    const on=granted('stats')||granted('rating');
@@ -310,7 +394,7 @@ const Studio=(()=>{
  });
  document.addEventListener('visibilitychange',()=>{if(!document.hidden){schedule();retry();refresh()}});
  schedule(1200);retry();
- return Object.freeze({records,platform,edition,build,id,settings,start,record,connection,allow,ageChanged,stop,refresh,
+ return Object.freeze({records,platform,edition,build,id,settings,welcomeScreen,afterStudio,start,record,connection,allow,ageChanged,stop,refresh,
    get enabled(){return granted('stats')},get sharingRatings(){return granted('rating')},
    syncState,putVote,snapshot,async flush(){await flush();await erasePending()},get queued(){return pending.size+countErase()}})
 })();

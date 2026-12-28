@@ -25,7 +25,7 @@
  }
  function applyUpdate(){
   // A slow response must never pull someone out of a shift or a quiz.
-  if(!nextBuild||attempted||document.hidden||!inLobby||box.open)return;
+  if(document.getElementById('sommSetup')||!nextBuild||attempted||document.hidden||!inLobby||box.open)return;
   // Respect the existing in-memory fallback when a player can't save.
   if(heldFree||storageWarning||settingsStore.temporary||academy.temporary||flashcards.temporary||tasting.temporary||realTasting.temporary)return;
   const target=new URL(location.href);
@@ -88,15 +88,19 @@
 
 ;(()=>{
  const intro=document.getElementById('studio');
- if(!intro)return;
+ if(!intro){Studio.afterStudio();return}
  const lobby=document.getElementById('lobby');
  lobby.inert=true;
- const end=()=>{intro.remove();document.body.classList.remove('studioActive');lobby.inert=!!document.getElementById('sommSetup')};
+ const end=()=>{intro.remove();Studio.afterStudio()};
  let shown=false;
  const reveal=()=>{
   if(shown)return;shown=true;
   intro.classList.add('ready');
-  setTimeout(()=>{intro.classList.add('out');setTimeout(end,matchMedia('(prefers-reduced-motion: reduce)').matches?20:390)},2000);
+  setTimeout(()=>{Studio.welcomeScreen();intro.classList.add('out');setTimeout(end,matchMedia('(prefers-reduced-motion: reduce)').matches?20:390)},2000);
  };
- reveal();
+ const mark=intro.querySelector?.('img');
+ if(mark&&!mark.complete){
+   mark.addEventListener('load',reveal,{once:true});mark.addEventListener('error',reveal,{once:true});
+   setTimeout(reveal,1500)
+ }else reveal()
 })();
